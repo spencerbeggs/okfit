@@ -24,6 +24,7 @@ import type { RunResult } from "../validate/run.js";
 import type { SetRunResult } from "../validate/runSet.js";
 import type { StepResult } from "./bundleStep.js";
 import type { ConfigDelta, SourceState } from "./configFiles.js";
+import { makeDocumentReads, makeDocuments } from "./documents.js";
 import type {
 	BundleInputs,
 	BundleOutcome,
@@ -269,6 +270,10 @@ const build = (
 		const facts = makeFactGraph();
 		yield* Effect.addFinalizer(() => Effect.sync(() => facts.dispose()));
 
+		/** The documents of every bundle, and the reads that keep them current through the overlay. */
+		const documentFacts = makeDocuments(facts);
+		const documentReads = makeDocumentReads({ facts, documents: documentFacts, path, fileSystem, context });
+
 		/** Every source, by name: a family's `build(key)` finds the source of its key here. */
 		const sources = new Map<string, Source<unknown>>();
 		const sourceNamed = <A>(name: string, initial: A, equals: (previous: A, next: A) => boolean): Source<A> => {
@@ -342,6 +347,7 @@ const build = (
 		const ownersOf = (file: string): ReadonlyArray<string> => rootsWithInputs().filter((root) => owns(root, file));
 		const steps = makeSetSteps({
 			facts,
+			reads: documentReads,
 			path,
 			fileSystem,
 			context,
@@ -452,6 +458,8 @@ const build = (
 						if (held === undefined || pinSet.has(root)) continue;
 						published.delete(root);
 						steps.forget(root);
+						// Its documents go with its result: the next step reads the bundle afresh.
+						documentReads.forget(root);
 						if (!retired.has(root) || Option.isSome(facts.current(held.inputs))) {
 							byFile.remove(root);
 							rendered.remove(root);
@@ -469,6 +477,8 @@ const build = (
 						released.push(root);
 					}
 					steps.release({ roots: released, folders: plan.removed });
+					// Every root that encloses a touched document reads it again on its next edit-tier step.
+					for (const file of touched) for (const root of bundles.keys()) documentReads.touch(root, file);
 					return {
 						sequence: number,
 						recomputed: committed.recomputed,
@@ -516,6 +526,7 @@ const build = (
 					event,
 					references: references?.get(root),
 					prepared,
+					recomputed,
 				});
 				// Facts a query computed since the last take are not this event's: drop them, so the log read below is the step's own.
 				facts.takeLog();

@@ -14,6 +14,9 @@ __test__/
                         # supersession, interruption, `configPath`, and the `migrationTarget` report and `planMigration`)
                         # (folderStaging.test.ts: a resolution stages its config reads and records them only once its outcome
                         # is known);
+                        # engine/documents.test.ts pins the documents in the graph (a full event commits every file, an edit-tier
+                        # event reparses only the edited one, the root index's okf_version flips computationBody, a refused read
+                        # keeps its place and comes back, a deleted file is released);
                         # engine/parity.int.test.ts pins the engine's validate report to runSet's; engine/run.test.ts
                         # pins the folder run recipe (resolveFolderSet, runEntries) to runSet, in value and in failure,
                         # and openDocuments (the call's documents as open buffers: the path errors of provideDocuments, nothing

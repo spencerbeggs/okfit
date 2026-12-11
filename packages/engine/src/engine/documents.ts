@@ -1,0 +1,301 @@
+import type { BundleLoadError, BundleRead, BundleReadEntry, Diagnostic, LoadedBundle, ParsedFile } from "@okfit/core";
+import { Bundle, Graph, LinkTargets, LoadedConcept, OkfVersion } from "@okfit/core";
+import type { Context, Path } from "effect";
+import { Effect, Equal, FileSystem, Option, Result } from "effect";
+import type { Change, Fact, FactGraph, Recomputed } from "../facts/FactGraph.js";
+import { set } from "../facts/FactGraph.js";
+import type { RevalidateTier } from "../session/tier.js";
+import { relativeInside } from "../targets/inside.js";
+import type { EngineServices } from "./Engine.js";
+import { identical } from "./same.js";
+
+/** The bundle-relative path of a bundle's root index, the file the OKF version is declared in. */
+const ROOT_INDEX = "index.md";
+
+/** What the walk of one bundle found, as the graph holds it: the set of walked files and the walk's own findings. */
+interface WalkState {
+	readonly root: string;
+	/** Every walked file that survived the link checks, Markdown or not, sorted. */
+	readonly files: ReadonlyArray<string>;
+	readonly fileSet: ReadonlySet<string>;
+	/** The `walk-unreadable` and `symlink-escape` findings of the walk and the link scan, in load order. */
+	readonly walk: ReadonlyArray<Diagnostic>;
+}
+
+const EMPTY_FILES: ReadonlySet<string> = new Set();
+
+const sameList = <A>(a: ReadonlyArray<A>, b: ReadonlyArray<A>, same: (x: A, y: A) => boolean): boolean =>
+	a.length === b.length && a.every((value, at) => same(value, b[at] as A));
+
+const sameWalk = (a: WalkState, b: WalkState): boolean =>
+	a.root === b.root &&
+	sameList(a.files, b.files, (x, y) => x === y) &&
+	sameList(a.walk, b.walk, (x, y) => Equal.equals(x, y));
+
+/** Two reads of one file are the same when they hold the same text, or the same refusal. */
+const sameEntry = (a: BundleReadEntry, b: BundleReadEntry): boolean => {
+	if (a.file !== b.file) return false;
+	if ("text" in a) return "text" in b && a.text === b.text;
+	return "refused" in b && Equal.equals(a.refused, b.refused);
+};
+
+/** The key of one file's members: the root and the bundle-relative file, apart by a character no path holds. */
+const keyOf = (root: string, file: string): string => `${root}\0${file}`;
+const fileOf = (key: string): string => key.slice(key.indexOf("\0") + 1);
+const rootOf = (key: string): string => key.slice(0, key.indexOf("\0"));
+
+/**
+ * The documents of every bundle as sources and facts: the walk and the text of each Markdown file are sources, each
+ * file's parse is a fact, and the bundle assembled from them is a fact, so an edit reparses only the edited file.
+ *
+ * @internal
+ */
+export interface Documents {
+	/**
+	 * The changes that set `walk[root]` (the walked files and the walk's findings) and one `text` member per entry of
+	 * `read` (key `<root>\0<file>`). A member that is not there is created first, outside any compute. The members of
+	 * files that are gone stay until {@link Documents.release} drops them, which is called after the commit.
+	 */
+	readonly commitRead: (root: string, read: BundleRead) => ReadonlyArray<Change>;
+	/** The changes that set only the `text` members of `entries`: the edit-tier path. The walk is left as it is. */
+	readonly commitFiles: (root: string, entries: ReadonlyArray<BundleReadEntry>) => ReadonlyArray<Change>;
+	/**
+	 * One file's parse: `undefined` for an entry whose read was refused. It reads the text and, for a concept, the
+	 * root's reading of the spec, and re-applies the current computation reading when the bundle does not use the legacy
+	 * fallbacks, as `Bundle.assemble` does.
+	 */
+	readonly parsed: (root: string, file: string) => Fact<ParsedFile | undefined>;
+	/** `Bundle.assemble` over the root's walk and every file's parse; what `Bundle.load` gives for the same reads. */
+	readonly bundle: (root: string) => Fact<LoadedBundle>;
+	/** What a document's links resolve against; two values are equal when no link could resolve differently. */
+	readonly linkTargets: (root: string) => Fact<LinkTargets>;
+	/** `OkfVersion.legacyFallbacks` of the bundle, read from the root index's parse alone. */
+	readonly rootFallback: (root: string) => Fact<boolean>;
+	/**
+	 * Removes the members of the files not in `keep` and their facts; with no `keep`, every member of the root, the
+	 * walk and the root's own facts. Call it after the commit that stopped the bundle reading them: a source a fact still
+	 * reads is refused.
+	 */
+	readonly release: (root: string, keep?: ReadonlySet<string>) => void;
+	/** The files the root's last walk found, or `undefined` before the root's first read. */
+	readonly files: (root: string) => ReadonlySet<string> | undefined;
+}
+
+/**
+ * Builds the documents component over one fact graph.
+ *
+ * @internal
+ */
+export const makeDocuments = (facts: FactGraph): Documents => {
+	const walks = facts.sourceFamily<WalkState>("walk", (root) => ({ root, files: [], fileSet: EMPTY_FILES, walk: [] }), {
+		equals: sameWalk,
+	});
+	const texts = facts.sourceFamily<BundleReadEntry>("text", (key) => ({ file: fileOf(key), text: "" }), {
+		equals: sameEntry,
+	});
+
+	const parsedFamily = facts.family<ParsedFile | undefined>(
+		"parsed",
+		(key) => (read) => {
+			const root = rootOf(key);
+			const file = fileOf(key);
+			const entry = read(texts.get(key));
+			if (!("text" in entry)) return undefined;
+			const parsed = Bundle.parseFile(file, entry.text);
+			// Only a concept carries the reading, and the root index (which decides it) is never one, so no loop.
+			if (parsed.concept === undefined || read(rootFallbackFamily.get(root))) return parsed;
+			return {
+				...parsed,
+				concept: LoadedConcept.make({
+					...parsed.concept,
+					computationBody: Bundle.inlineComputation(parsed.concept.document, "current"),
+				}),
+			};
+		},
+		{ equals: identical },
+	);
+
+	const rootFallbackFamily = facts.family<boolean>("rootFallback", (root) => (read) => {
+		const walked = read(walks.get(root));
+		if (!walked.fileSet.has(ROOT_INDEX)) return true;
+		const index = read(parsedFamily.get(keyOf(root, ROOT_INDEX)));
+		return OkfVersion.allowsLegacyFallbacks(Option.fromNullishOr(index?.index?.okfVersion));
+	});
+
+	const bundleFamily = facts.family<LoadedBundle>(
+		"bundle",
+		(root) => (read) => {
+			const walked = read(walks.get(root));
+			const entries: Array<BundleReadEntry> = [];
+			const parsed = new Map<string, ParsedFile>();
+			for (const file of walked.files) {
+				if (!file.endsWith(".md")) continue;
+				const entry = read(texts.get(keyOf(root, file)));
+				entries.push(entry);
+				if (!("text" in entry)) continue;
+				const found = read(parsedFamily.get(keyOf(root, file)));
+				if (found !== undefined) parsed.set(file, found);
+			}
+			return Bundle.assemble({ root: walked.root, files: walked.files, walk: walked.walk, entries }, parsed);
+		},
+		{ equals: identical },
+	);
+
+	const linkTargetsFamily = facts.family<LinkTargets>(
+		"linkTargets",
+		(root) => (read) => Graph.linkTargets(read(bundleFamily.get(root))),
+		{ equals: LinkTargets.equals },
+	);
+
+	const entryChanges = (root: string, entries: ReadonlyArray<BundleReadEntry>): Array<Change> =>
+		entries.map((entry) => set(texts.get(keyOf(root, entry.file)), entry));
+
+	return {
+		commitRead: (root, read) => [
+			set(walks.get(root), { root: read.root, files: read.files, fileSet: new Set(read.files), walk: read.walk }),
+			...entryChanges(root, read.entries),
+		],
+		commitFiles: entryChanges,
+		parsed: (root, file) => parsedFamily.get(keyOf(root, file)),
+		bundle: (root) => bundleFamily.get(root),
+		linkTargets: (root) => linkTargetsFamily.get(root),
+		rootFallback: (root) => rootFallbackFamily.get(root),
+		release: (root, keep) => {
+			// A fact first, then the source it reads: a source a fact still reads is refused. The root's own facts read the
+			// walk and every file, so they go before any of them.
+			if (keep === undefined) {
+				linkTargetsFamily.remove(root);
+				bundleFamily.remove(root);
+				rootFallbackFamily.remove(root);
+			}
+			const prefix = `${root}\0`;
+			for (const key of texts.keys()) {
+				if (!key.startsWith(prefix) || keep?.has(fileOf(key)) === true) continue;
+				parsedFamily.remove(key);
+				texts.remove(key);
+			}
+			if (keep === undefined) walks.remove(root);
+		},
+		files: (root) => (walks.keys().includes(root) ? facts.current(walks.get(root)).fileSet : undefined),
+	};
+};
+
+/**
+ * What reading a bundle's documents needs besides the graph: the overlay file system a read must go through, and the
+ * services the loader runs under.
+ *
+ * @internal
+ */
+export interface DocumentReadsEnv {
+	readonly facts: FactGraph;
+	readonly documents: Documents;
+	readonly path: Path.Path;
+	/** The overlay file system: a read sees the open buffers, never the bare disk. */
+	readonly fileSystem: FileSystem.FileSystem;
+	readonly context: Context.Context<EngineServices>;
+}
+
+/**
+ * The effectful half of the documents component: what each root has had touched since it was last read, and the read
+ * that brings the graph up to date.
+ *
+ * @internal
+ */
+export interface DocumentReads {
+	/** Notes that `file` (absolute) was opened, changed or closed, for every root that encloses it. */
+	readonly touch: (root: string, file: string) => void;
+	/**
+	 * Brings the root's documents up to date and answers the bundle they assemble to. The `full` tier walks and reads
+	 * the whole bundle. The `edit` tier re-reads only the files touched since the root was last read, and keeps the
+	 * rest; it reads the whole bundle when it has nothing to go on (the root was never read, nothing was touched under
+	 * it, or a touched file is not one the walk knew, so the walk itself may have changed). Every fact the commit and the
+	 * read computed is appended to `recomputed`. Fails as `Bundle.load` does.
+	 */
+	readonly refresh: (request: {
+		readonly root: string;
+		readonly tier: RevalidateTier;
+		readonly recomputed: Array<Recomputed>;
+	}) => Effect.Effect<LoadedBundle, BundleLoadError>;
+	/** Drops what is remembered of the root's touched files, and releases its documents. */
+	readonly forget: (root: string) => void;
+}
+
+/**
+ * Builds the reads over one documents component.
+ *
+ * @internal
+ */
+export const makeDocumentReads = (env: DocumentReadsEnv): DocumentReads => {
+	const { facts, documents, path } = env;
+	/** Per root, the files (bundle-relative) touched since its last read, each with a count that moves on every touch. */
+	const pending = new Map<string, Map<string, number>>();
+
+	const provided = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>): Effect.Effect<A, E> =>
+		effect.pipe(Effect.provideService(FileSystem.FileSystem, env.fileSystem), Effect.provideContext(env.context));
+
+	/** Commits `changes`, releases what `keep` leaves out, and answers the root's bundle. One synchronous turn. */
+	const land = (
+		root: string,
+		changes: ReadonlyArray<Change>,
+		keep: ReadonlySet<string> | undefined,
+		recomputed: Array<Recomputed>,
+	): LoadedBundle => {
+		// A fact a query computed since the last take is not this event's: drop it, so the log read below is this read's.
+		facts.takeLog();
+		recomputed.push(...facts.commit(changes).recomputed);
+		if (keep !== undefined) documents.release(root, keep);
+		const bundle = facts.get(documents.bundle(root));
+		recomputed.push(...facts.takeLog());
+		// A compute that threw is a bug in the engine, not a result.
+		if (Result.isFailure(bundle)) throw bundle.failure;
+		return bundle.success;
+	};
+
+	const refresh: DocumentReads["refresh"] = ({ root, tier, recomputed }) =>
+		Effect.gen(function* () {
+			const touched = new Map(pending.get(root));
+			const known = documents.files(root);
+			const incremental =
+				tier === "edit" &&
+				known !== undefined &&
+				touched.size > 0 &&
+				[...touched.keys()].every((file) => known.has(file));
+			const forgetTouched = () => {
+				const held = pending.get(root);
+				if (held === undefined) return;
+				// A file touched again while this read was under way keeps its mark: the next read takes it.
+				for (const [file, count] of touched) if (held.get(file) === count) held.delete(file);
+				if (held.size === 0) pending.delete(root);
+			};
+			if (incremental) {
+				const files = [...touched.keys()].filter((file) => file.endsWith(".md"));
+				const entries = yield* Effect.result(provided(Effect.forEach(files, (file) => Bundle.readFile(root, file))));
+				// A touched file that cannot be read (deleted under an open buffer, say) leaves the walk to the full read.
+				if (Result.isSuccess(entries)) {
+					const bundle = land(root, documents.commitFiles(root, entries.success), undefined, recomputed);
+					forgetTouched();
+					return bundle;
+				}
+			}
+			const read = yield* provided(Bundle.read({ root }));
+			const keep = new Set(read.entries.map((entry) => entry.file));
+			const bundle = land(root, documents.commitRead(root, read), keep, recomputed);
+			forgetTouched();
+			return bundle;
+		});
+
+	return {
+		touch: (root, file) => {
+			const relative = relativeInside(path, root, file);
+			if (relative === undefined || relative === "") return;
+			const held = pending.get(root) ?? new Map<string, number>();
+			pending.set(root, held);
+			held.set(relative, (held.get(relative) ?? 0) + 1);
+		},
+		refresh,
+		forget: (root) => {
+			pending.delete(root);
+			documents.release(root);
+		},
+	};
+};

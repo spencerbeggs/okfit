@@ -141,6 +141,28 @@ describe("FactGraph.removeSource", () => {
 		g.dispose();
 	});
 
+	it("a member that left its family is no reader to wait for: its source can be removed at once", async () => {
+		const { g, text, title } = setup();
+		const both = g.family("both", (key) => {
+			const inner = title.get(key);
+			return (read) => `${read(inner)}/${read(text("b"))}`;
+		});
+		ok(g.get(both.get("a")));
+		// Control: while the member is in its family the source is refused (the test above), and it still is.
+		assert.strictEqual(
+			usageReason(() => g.removeSource(text("a"))),
+			"source-in-use",
+		);
+		assert.strictEqual(both.remove("a"), true);
+		// No scheduler turn in between: the registry still holds the member's node, reading both sources.
+		g.removeSource(text("a"));
+		await macrotask();
+		assert.deepStrictEqual(labels(g), ["text:b"]);
+		assert.deepStrictEqual(both.keys(), []);
+		assert.deepStrictEqual(title.keys(), []);
+		g.dispose();
+	});
+
 	it("a plain fact that reads the source is refused: only a family member can be released", async () => {
 		const { g, text } = setup();
 		const plain = g.fact("plain", (read) => read(text("a")));

@@ -123,6 +123,13 @@ src/
     bundleStep.ts           -- bundleStep, StepResult: one bundle's validation over the overlay file system
     setStep.ts              -- makeSetSteps: the set step (once per folder per event), reference contexts,
                                 refused checkouts, setRun
+    documents.ts            -- makeDocuments, makeDocumentReads (internal): each bundle's walk and each Markdown file's text are
+                                sources (`walk[root]`, `text[root\0file]`), each parse is a fact (`parsed`, which also reads
+                                `rootFallback[root]`, the root index's declared version), the bundle a step validates is the
+                                `bundle[root]` fact assembled from them, and `linkTargets[root]` projects it. A `full` step
+                                reads the whole bundle (`Bundle.read`); an `edit` step re-reads only the files touched since the
+                                root was last read (`Bundle.readFile`) and reads the whole bundle when it has nothing to go on.
+                                Reads go through the overlay file system
     configFiles.ts          -- makeConfigFiles, stagedActions: the commit rule over config files (accepted or rejected whole).
                                 `stage` reads a file and records nothing; the ConfigActions its Fate yields are applied in the
                                 apply turn. Staged, Fate, ConfigAction, Rejection, SourceState, ConfigDelta

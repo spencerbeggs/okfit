@@ -286,6 +286,12 @@ interface FactRecord {
 	drop?: () => void;
 	/** Set when `removeSource` released the member with its source: every use of the handle is then a defect. */
 	removed: boolean;
+	/**
+	 * Set when the member left its family (`family.remove`, or `removeSource` releasing it). Its node can stay in the
+	 * registry, still reading what it read, until the registry's next scheduler turn: `removeSource` does not count
+	 * such a node as a reader that is still there.
+	 */
+	dropped: boolean;
 }
 
 /**
@@ -625,6 +631,7 @@ export const make = (options?: MakeOptions): FactGraph => {
 			revision: 0,
 			last: undefined,
 			removed: false,
+			dropped: false,
 		};
 		const handle: Fact<A> = { kind: "fact", name, key };
 		register(handle, record);
@@ -693,6 +700,7 @@ export const make = (options?: MakeOptions): FactGraph => {
 					// must not drop a member built afresh for the key since.
 					drop: () => {
 						if (members.get(key) === entry) members.delete(key);
+						record.dropped = true;
 						looped.delete(record);
 						entry.release();
 						entry.release = () => {};
@@ -853,6 +861,8 @@ export const make = (options?: MakeOptions): FactGraph => {
 			for (const child of node.children) {
 				if (going.has(child)) continue;
 				const found = byAtom.get(child.atom);
+				// A member that has left its family is on its way out of the registry: it is no reader to wait for.
+				if (found?.kind === "fact" && found.dropped) continue;
 				usage(
 					"source-in-use",
 					`"${record.name}" cannot be removed: ${found === undefined ? "a node" : `"${labelOf(found)}"`} outside the family members that read only it still reads it`,

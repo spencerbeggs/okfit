@@ -165,17 +165,18 @@ export const recordCalls = (calls: Array<string>): MemoryFileSystemFaults =>
 	) as MemoryFileSystemFaults;
 
 /**
- * A memfs fault map that swaps `file` for a link to `/outside/x.md` just before its second `open`, so the loader reads
- * the real file and a later confined read finds a link out of the bundle (the race `readMarkdownSources` reports as
- * `escaped`). Call `arm` with the file system the program runs on before running it; nothing swaps until then.
+ * A memfs fault map that swaps `file` for a link to `/outside/x.md` just before its `nth` `open`, so a read that opened
+ * the real file before finds a link out of the bundle (the race `readMarkdownSources` reports as `escaped`, and the
+ * one the loader refuses as `symlink-escape`). Call `arm` with the file system the program runs on before running it;
+ * nothing swaps until then.
  */
-export const linkOutOnSecondOpen = (file: string) => {
+export const linkOutOnNthOpen = (file: string, nth: number) => {
 	const state: { fs: FileSystem.FileSystem | undefined; opens: number } = { fs: undefined, opens: 0 };
 	const faults = {
 		open: (path: unknown) => {
 			if (path !== file) return undefined;
 			state.opens += 1;
-			if (state.opens === 2 && state.fs !== undefined) {
+			if (state.opens === nth && state.fs !== undefined) {
 				const fs = state.fs;
 				Effect.runSync(fs.remove(file));
 				Effect.runSync(fs.symlink("/outside/x.md", file));
@@ -190,3 +191,6 @@ export const linkOutOnSecondOpen = (file: string) => {
 		},
 	};
 };
+
+/** `linkOutOnNthOpen` for the second open: the loader reads the real file, a later confined read finds the link. */
+export const linkOutOnSecondOpen = (file: string) => linkOutOnNthOpen(file, 2);

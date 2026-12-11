@@ -1,4 +1,4 @@
-import type { LoadedBundle } from "@okfit/core";
+import type { BundleLoadError, LoadedBundle } from "@okfit/core";
 import type { DateTime } from "effect";
 import { Effect } from "effect";
 import { repositoryTrustFor } from "../config/repositoryTrust.js";
@@ -35,8 +35,11 @@ export interface StepRequest {
 	/** Whether the full tier runs the git-backed untracked-resource lint. */
 	readonly untracked: boolean;
 	readonly references?: ReferenceContext | undefined;
-	/** An already loaded bundle of `inputs.root`, so a caller that loaded a whole set does not load it twice. */
-	readonly bundle?: LoadedBundle | undefined;
+	/**
+	 * How the step gets the bundle of `inputs.root`: the engine's documents, brought up to date through the overlay file
+	 * system. It runs inside the step's span and fails as `Bundle.load` does.
+	 */
+	readonly readBundle: Effect.Effect<LoadedBundle, BundleLoadError>;
 	/** `validate --target`: `RunResult.migration` lists what reads differently under it. */
 	readonly target?: string | undefined;
 }
@@ -53,6 +56,7 @@ export const bundleStep = Effect.fn("Engine.bundleStep")(function* (
 ): Effect.fn.Return<StepResult, RevalidateError, EngineServices> {
 	yield* Effect.annotateCurrentSpan("okfit.tier", request.tier);
 	const { inputs } = request;
+	const bundle = yield* request.readBundle;
 	const result = yield* run({
 		root: inputs.root,
 		projectRoot: inputs.projectRoot,
@@ -62,7 +66,7 @@ export const bundleStep = Effect.fn("Engine.bundleStep")(function* (
 		now: request.now,
 		skipProvenance: request.tier === "edit",
 		skipUntracked: !request.untracked,
-		...(request.bundle === undefined ? {} : { bundle: request.bundle }),
+		bundle,
 		...(request.references === undefined ? {} : { references: request.references }),
 		...(request.target === undefined ? {} : { target: request.target }),
 	}).pipe(repositoryTrustFor(inputs.checkout === undefined ? undefined : { checkout: inputs.checkout }));
