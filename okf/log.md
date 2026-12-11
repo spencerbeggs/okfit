@@ -5,6 +5,12 @@
 * Updated Telemetry export at the three entry points
 * Updated okfit-mcp — MCP tool and resource contract
 * Updated LSP
+* Added A check is declared in core as data with an Effect run, and the engine reruns it by what it read
+* Updated Core
+* Updated Engine
+* Updated MCP
+* Updated Profiles
+* Updated The fact graph is okfit's own contract over effect/reactivity, kept inside one folder
 
 ## 2026-12-10
 

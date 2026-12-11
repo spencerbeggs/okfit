@@ -7,7 +7,7 @@ resource: ../../packages/engine/src/telemetry.ts
 status: draft
 generated:
   by: okfit/claude-code
-  at: 2026-12-11T04:47:11Z
+  at: 2026-12-11T05:11:58Z
 tags:
   - observability
 sources:
@@ -64,7 +64,7 @@ sources:
     title: The refresh policy and Check.run span tests
 x-okfit-integrity:
   generated:
-    body: 859601f040e07581
+    body: 080ac6dc6408022b
   verified:
     by: human:spencer
     at: 2026-12-09T21:25:34Z
@@ -158,7 +158,7 @@ The CLI's trace has one root, `effected.cli_kit.CliRuntime.main`, which the kit'
 | Span | Opens | Attributes |
 | --- | --- | --- |
 | `Engine.dispatch` | Once per event on the engine's step queue, which is any event that is not a buffer edit: a folder or config change, a pin, a validation. It sits under the span current when the event is dispatched (a command's `Okfit.run`, a tool call), not the span current when the engine was built, and is a root where none is.[^engine-dispatch][^engine-spans-test] | `okfit.tier` (`edit` or `full`) and `okfit.changes.count`, set when it opens; `okfit.bundles.count` (bundles validated), `okfit.recomputed.count` (facts recomputed) and `okfit.rejected.count` (config files rejected), set when the event completes, so a defect leaves them off.[^engine-dispatch][^engine-spans-test] |
-| `Engine.bundleStep` | Once per validated bundle, under `Engine.dispatch`. `Validate.run` nests under it.[^engine-spans-test][^cli-e2e][^mcp-e2e][^lsp-e2e] | `okfit.tier`.[^engine-spans-test] |
+| `Engine.bundleStep` | Once per validated bundle, under `Engine.dispatch`. `Validate.run` nests under it.[^engine-spans-test][^cli-e2e][^mcp-e2e][^lsp-e2e] A `full` step also reads the bundle under it, with a `Bundle.read` span where `Bundle.load` used to sit; an `edit` step reads only the touched files with `Bundle.readFile`, which opens no span (no test pins either span). | `okfit.tier`.[^engine-spans-test] |
 | `Check.run` | Once per check run, under the `Engine.dispatch` whose event owed it (a check runs after its bundle's step, so it is a sibling of `Engine.bundleStep`, not a child). A run is a memoized check whose reads moved, an opaque check on a `full` event, or a refresh request. An event that owes nothing opens none. | `okfit.check.id` (the check's id), `okfit.check.scope` (`document` or `bundle`) and `okfit.check.refresh` (`true` when a refresh request or the check's refresh policy asked for the run). No root or file: those are paths.[^engine-refresh-test] |
 | `Engine.decodeConfig` | When a config file is decoded, not when its text is already on record. It runs while a folder or config change is resolved, so under `Engine.dispatch`.[^engine-decode-test] | `okfit.config.role` (`project`, `local` or `bundle`).[^engine-decode-test] |
 

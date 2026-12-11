@@ -7,10 +7,10 @@ resource: ../../packages/mcp
 x-okfit-kind: package
 generated:
   by: okfit/claude-code
-  at: 2026-12-08T01:32:13Z
+  at: 2026-12-11T05:11:58Z
 x-okfit-integrity:
   generated:
-    body: 041360b81ee0f544
+    body: 996ef15bf93296e7
 ---
 
 # MCP
@@ -56,6 +56,13 @@ and the resources do not run on the engine yet: an engine built per call holds n
 through it would add a whole validation per read for no gain; they move when an engine outlives a call. A
 `PlatformError` while the folder resolves is refused as one plain line with the config hint and no suggested tool,
 whichever file raised it (the engine's folder error does not say); the other tools keep the project-file text.
+
+`validate_bundle` takes an optional `refresh: true`, passed to the engine event as a refresh request: every opaque
+check (one that reads git or the disk behind the engine's back) runs again whatever its refresh policy says. The
+engine is built per call and keeps no check result between calls, so every opaque check already runs on a call and
+the flag only marks the run (the `Check.run` span's `okfit.check.refresh`). Results are in memory only, so it
+changes nothing more until they persist ([A check is declared in core as data with an
+Effect run, and the engine reruns it by what it read](../decisions/engine-check-contract.md)).
 
 This package depends on [Engine](engine.md) directly -- for the platform
 layer (`OkfitPlatform`), the config/bundle loading `validate_bundle`

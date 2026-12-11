@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-11-29T18:48:43Z
+  at: 2026-12-11T05:11:58Z
 x-okfit-integrity:
   generated:
-    body: af9a0e09f85f15b9
+    body: d504542964482944
 ---
 
 # Core
@@ -40,7 +40,8 @@ staleness, index and log rendering), and conformance validation.
 per-family schema files -- `Actor.ts` (with `ActorPattern` and the `Actor.matches`/`allowed`/`isPattern` allow-list helpers), `Timestamp.ts`, `Source.ts`,
 `Generated.ts`, `Verification.ts`, `Status.ts`, `AttestedComputation.ts` --
 sit alongside `Concept.ts`, `Bundle.ts`, `Graph.ts`, `Derive.ts`, and
-`Validate.ts`. `OkfitConfig.ts` holds the spec 4.2 struct, `DEFAULTS`,
+`Validate.ts`; `Check.ts`, `Facts.ts` and `CoreChecks.ts` hold the check contract
+([below](#the-check-contract-and-the-split-loader)). `OkfitConfig.ts` holds the spec 4.2 struct, `DEFAULTS`,
 `merge`, `severityFor`, `read`, the `OkfitConfigFile` tag, and the whole
 config JSON Schema contract -- `okfitConfigDocumentFields`,
 `CONFIG_SCHEMA_VERSION`, `okfitConfigSchemaHost`, `SCHEMA_DIRECTIVE` --
@@ -259,3 +260,50 @@ Core reads OKF v0.3 bundles and still reads v0.2 ones. The pieces:
 - **One document parse.** `Bundle.parseDocument(text)` returns
   `Result<MarkdownDocument, MarkdownParseError>`; `Bundle.load` and `okfit mv`
   both parse through it, so the two cannot disagree about what a file is.
+
+## The check contract and the split loader
+
+`Check.ts` and `Facts.ts` are the contract a check is written against; core
+declares it and the engine runs it, so core keeps no state and no opinion about
+when a check reruns ([A check is declared in core as data with an Effect run,
+and the engine reruns it by what it read](../decisions/engine-check-contract.md)).
+
+- **A check is data.** `Check.make` takes an `id`, the `codes` it may emit (at
+  least one, each a core code or a namespaced `<namespace>/<name>`), a report
+  `source`, a `scope` (`CheckScope`: `document`, `bundle` or `set`), a `status`
+  (`CheckStatus`: `implemented`, `planned` or `unavailable`), the facts it
+  `reads` by name, a `kind` and a `run`. `run` receives the root, the file of a
+  document-scope run, the read values and `now`, and returns an Effect of
+  diagnostics. `kind` is `memoized` or `opaque`; an opaque check may declare a
+  `RefreshPolicy` (`maxAge`, or a pure `check` over its own facts, the result's
+  age and `now`, answering a boolean or `Check.refresh(reason)` /
+  `Check.reuse(reason)`). `Check.make` throws on a check with no code, a code
+  that is neither a core code nor namespaced, a memoized check that declares
+  `refresh`, and a bundle- or set-scope check that reads a document-scope fact.
+  `AnyCheck` types a registry.
+- **Facts are keys.** `Facts.Document` (one document's `ParsedFile`, document
+  scope), `Facts.LinkTargets` and `Facts.Bundle` (bundle scope) are typed
+  handles; the engine resolves them to values. A document-scope check may read a
+  fact of any scope.
+- **`broken-links` is the first check.** `CoreChecks.brokenLinks` (`@internal`)
+  is memoized and per document, over `Facts.Document` and `Facts.LinkTargets`;
+  its messages are shared with the lint rule, so the two cannot disagree.
+- **`Bundle.load` is split.** `Bundle.read` does the walk, the link checks and
+  one confined read per Markdown file and returns a `BundleRead` (the files, the
+  walk's findings, and one `BundleReadEntry` per `.md` file: its text, or the
+  finding of a refused read); `Bundle.readFile` is one such read. `Bundle.parseFile`
+  turns one file's text into a `ParsedFile` (its findings and, for a concept, an
+  index or a log, the document) synchronously and without the platform.
+  `Bundle.assemble` is pure: it gathers a `BundleRead` and its parses into a
+  `LoadedBundle`, in the order `Bundle.load` gave, and applies the current
+  computation reading to every concept when the root index declares OKF 0.3
+  (`ParsedFile` holds the legacy reading, since the root index is known only once
+  every file is parsed). `Bundle.load` is these three in sequence, so a front end
+  that keeps the parts in a graph gets the same bundle.
+- **Per-document graph members.** `Graph.linkTargets(bundle)` is what every
+  document's links resolve against (`LinkTargets`: the walked files, the concept
+  ids, the version-gated root fallback and each concept's heading slugs) and
+  `LinkTargets.equals` is true when no link could resolve or anchor differently,
+  so a prose edit leaves two values equal. `Graph.documentEdges(concept, targets)`
+  is the edges `Graph.fromBundle` holds from one concept, each a `DocumentLink`
+  (a `GraphLink` with the kind of its target node).

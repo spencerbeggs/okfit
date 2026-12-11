@@ -139,19 +139,31 @@ src/
                                 that records nothing until the resolution's outcome is known
     render.ts               -- renderDiagnostics, rejectionDiagnostics (a rejection's text is untrusted)
     same.ts                 -- sameOption, identical: the equality a source uses
-  checks/                   -- the check runner over the fact graph (internal): registry.ts (BUILTIN_CHECKS: core's `broken-links` and profiles' two `generated-at-drift` checks (`Provenance.bodyCheck`, `Provenance.gitCheck`), PRODUCER_ORDER: the codes in the
-                                coarse step's report order, placeByProducer: puts a check's findings in the coarse lint where the step had them),
-                                runner.ts (makeRunner: `due` the runs a check owes a root (a check whose read facts' revisions or whose codes'
-                                `severity[<root>\0<code>]` facts moved, or with no stored result; a code `off` is not run; an opaque check never runs on an
-                                `edit` event, and on a `full` one runs when `EngineEvent.refresh` asks, its reads moved, it has no result, or its
-                                `refresh` policy answers refresh (`maxAge`: age at the event's `now` >= it; `check`: asked on every `full` event over
-                                the facts it lists; one with no policy runs on every `full` event; a result stamped after the event's `now` is owed without asking, and a `check` that throws reruns the check and adds one error diagnostic naming the failure to its result); the answer's reason is stored on the result and
-                                each run opens a `Check.run` span, ids and roles only), `run` them and answer the changes that store each result in the
-                                `result[<id>\0<root>\0<file>]` source family (a failed run is one diagnostic naming the check), `diagnosticsOf`,
-                                `prune` and `release`). The engine runs it after each step and merges the diagnostics into the published
+  checks/                   -- the check runner over the fact graph (internal):
+                                registry.ts (BUILTIN_CHECKS: core's `broken-links` and profiles' two `generated-at-drift`
+                                checks, `Provenance.bodyCheck` and `Provenance.gitCheck`; PRODUCER_ORDER: the codes in the
+                                coarse step's report order; placeByProducer: puts a check's findings in the coarse lint where
+                                the step had them),
+                                runner.ts (makeRunner: `due` the runs a check owes a root, `run` them, `diagnosticsOf`,
+                                `prune` and `release`):
+                                - owed: a check whose read facts' revisions, or whose codes' `severity[<root>\0<code>]`
+                                  facts, moved, or with no stored result; a check whose codes are all `off` is not run
+                                - an opaque check never runs on an `edit` event; on a `full` one it runs when
+                                  `EngineEvent.refresh` asks, its reads moved, it has no result, or its `refresh` policy
+                                  answers refresh (`maxAge`: age at the event's `now` >= it; `check`: asked on every `full`
+                                  event over the facts it lists; no policy: every `full` event)
+                                - a result stamped after the event's `now` is owed without asking the policy; a `check`
+                                  that throws reruns the check and adds one error diagnostic naming the failure
+                                - the answer's reason is stored on the result; each run opens a `Check.run` span, ids and
+                                  roles only
+                                - results go in the `result[<id>\0<root>\0<file>]` source family; a failed run is one
+                                  diagnostic naming the check
+                                The engine runs it after each step and merges the diagnostics into the published
                                 `RunResult.report.lint`; `RunOptions.moved` leaves the codes it runs out of the coarse step
   facts/                    -- the fact graph (FactGraph.ts, snapshot.ts, errors.ts): internal, not in the barrel; the only
-                                code that may import `effect/reactivity`; see `okf/decisions/fact-graph-on-effect-reactivity.md`
+                                code that may import `effect/reactivity`; sources, facts, families and source families
+                                (keyed sources, `remove` releases a member), a revision for every node (a fact's moves only
+                                when its value changes); see `okf/decisions/fact-graph-on-effect-reactivity.md`
   external/
     ExternalReferences.ts    -- ReferenceState, ReferenceCheck, ExternalReferences.layerNoop
                                  (phase 7 adds layerHttp)
