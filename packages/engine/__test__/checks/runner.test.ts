@@ -101,6 +101,24 @@ describe("the check runner", () => {
 				}).pipe(Effect.provide(enginePlatform(SEED))),
 		);
 
+		it.effect("changing another code's severity reruns nothing", () =>
+			Effect.gen(function* () {
+				const engine = yield* started({});
+				const at = (lint: Parameters<typeof sessionConfig>[0]) =>
+					validateRoot(engine, "edit", [pinned(inputsAt(ROOT, { config: sessionConfig(lint) }))]);
+				// Control: a code the check reports does rerun it.
+				assert.deepStrictEqual(ran(yield* at({ broken_links: "error" })), ["broken-links:a.md", "broken-links:b.md"]);
+				// `stale` is not one of its codes: neither its severity nor its being turned off moves what the check read.
+				assert.deepStrictEqual(ran(yield* at({ broken_links: "error", stale: "error" })), []);
+				assert.deepStrictEqual(ran(yield* at({ broken_links: "error", stale: "warn" })), []);
+				const files = yield* engine.bundleDiagnostics(ROOT);
+				assert.deepStrictEqual(
+					(files.get("a.md") ?? []).map(({ code, severity }) => `${code}:${severity}`),
+					["broken-links:error"],
+				);
+			}).pipe(Effect.provide(enginePlatform({ ...BROKEN_SEED(), [B]: moduleConcept("B", "## Intro\n\nText.") }))),
+		);
+
 		it.effect("a code set to off stops its check and drops its diagnostics; set back, it runs", () =>
 			Effect.gen(function* () {
 				const engine = yield* started({});

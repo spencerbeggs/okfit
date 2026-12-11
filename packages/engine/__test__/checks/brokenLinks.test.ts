@@ -45,6 +45,17 @@ const SEED = {
 	),
 };
 
+/** One document with a finding of every kind, a plain file the load reports, and a later rule's finding. */
+const ONE_DOCUMENT = {
+	[`${ROOT}/a.md`]: withLinks(
+		"A",
+		"superseded_by: b.md\n",
+		"[gone](gone.md) [no heading](b.md#nope) [self](#nowhere) [fine](b.md#intro)",
+	),
+	[`${ROOT}/b.md`]: moduleConcept("B", "## Intro\n\nText."),
+	[`${ROOT}/plain.md`]: "# Plain\n",
+};
+
 const NO_GIT = { projectRoot: "/repo", profile: Option.none() } as const;
 
 /** The diagnostics grouped by file, each file's list in the order it was given. */
@@ -111,11 +122,40 @@ describe("broken-links as a check", () => {
 			assert.isTrue(rule.some(({ message }) => message.includes("superseded_by")));
 			// The rendered report is the same.
 			assert.deepStrictEqual(validatedOf(outcome.bundles.get(ROOT)).current, yield* directDiagnostics(inputs, "edit"));
-			// The report's own list holds the same findings, each document's in the rule's order.
+			// The report's own list holds the same findings, each document's in the rule's order. That is the most that holds
+			// over several documents: the rule gave every document's dangling findings, then every document's anchors, and a
+			// check gives one document's three kinds together. `render/sort.ts` sorts by file first, so the rendered report
+			// above is the same; the whole raw list is compared below, over one document.
 			const served = Option.getOrThrow(yield* engine.result(ROOT)).report.lint;
 			assert.deepStrictEqual(byFile(served), byFile(direct.report.lint));
 			assert.strictEqual(served.length, direct.report.lint.length);
 		}).pipe(Effect.provide(enginePlatform(SEED))),
+	);
+
+	it.effect(
+		"the raw lint of a bundle is the rule's in full where its order can be reproduced: findings of one document",
+		() =>
+			Effect.gen(function* () {
+				const inputs = inputsAt();
+				const engine = yield* makePinned({ untracked: false });
+				yield* committing(engine, [pinned(inputs)]);
+				yield* engine.dispatch(eventOf([], { validate: [ROOT], tier: "edit" }));
+				const direct = yield* run({
+					...NO_GIT,
+					root: ROOT,
+					config: inputs.config,
+					now: NOW,
+					skipProvenance: true,
+					skipUntracked: true,
+				});
+				const served = Option.getOrThrow(yield* engine.result(ROOT)).report.lint;
+				const codes = direct.report.lint.map(({ code }) => code);
+				// Non-vacuity: a load-time finding leads, the rule's findings of the three kinds follow, a later rule closes.
+				assert.strictEqual(codes[0], "frontmatter-missing");
+				assert.strictEqual(codes.filter((code) => code === "broken-links").length, 3);
+				assert.strictEqual(codes.at(-1), "superseded-by-orphan");
+				assert.deepStrictEqual(served, direct.report.lint);
+			}).pipe(Effect.provide(enginePlatform(ONE_DOCUMENT))),
 	);
 
 	it.effect("a run leaves out the codes the engine runs as checks", () =>

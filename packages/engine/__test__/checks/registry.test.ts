@@ -58,6 +58,36 @@ describe("the registry", () => {
 			assert.strictEqual(placeByProducer(coarse, []), coarse);
 		});
 
+		it("places them after the leading load-time findings, whatever else the lint holds", () => {
+			const coarse = [
+				at("value-malformed"),
+				at("frontmatter-missing"),
+				at("superseded-by-orphan"),
+				at("verified-drift"),
+			];
+			// Nothing listed comes before them: they still follow the two findings the load gave.
+			assert.deepStrictEqual(codes(placeByProducer(coarse, [at("broken-links")], 2)), [
+				"value-malformed",
+				"frontmatter-missing",
+				"broken-links",
+				"superseded-by-orphan",
+				"verified-drift",
+			]);
+			// A lint of load-time findings and later producers only: they go before the later producers.
+			const later = [at("value-malformed"), at("verified-drift")];
+			assert.deepStrictEqual(codes(placeByProducer(later, [at("broken-links")], 1)), [
+				"value-malformed",
+				"broken-links",
+				"verified-drift",
+			]);
+			// A lint that is all load-time findings.
+			const only = [at("value-malformed")];
+			assert.deepStrictEqual(codes(placeByProducer(only, [at("broken-links")], 1)), [
+				"value-malformed",
+				"broken-links",
+			]);
+		});
+
 		it("keeps the findings of one slot in the order given, and lets a code that is not listed go last", () => {
 			const coarse = [at("unknown-type"), at("stale")];
 			const placed = placeByProducer(coarse, [at("verified-drift"), at("actor-email"), at("footnote-undefined")]);

@@ -1,12 +1,12 @@
 import type { Git } from "@effected/git";
 import type { AppDirs, Xdg } from "@effected/xdg";
-import type { AnyCheck, BundleLoadError, LinkGraph, LoadedBundle } from "@okfit/core";
+import type { AnyCheck, BundleLoadError, LinkGraph, LoadedBundle, OkfitConfig } from "@okfit/core";
 import { Bundle, Graph } from "@okfit/core";
 import type { ConceptSignal, GitHistory } from "@okfit/profiles";
 import type { DateTime, Graph as EffectGraph, PlatformError, Scope } from "effect";
 import { Context, Effect, FileSystem, Option, Path, Result, Semaphore, Tracer } from "effect";
 import type { Digest } from "effect/crypto";
-import { BUILTIN_CHECKS, placeByProducer } from "../checks/registry.js";
+import { BUILTIN_CHECKS, loadTimeCount, placeByProducer } from "../checks/registry.js";
 import { makeRunner } from "../checks/runner.js";
 import type { BundleEntry } from "../config/set.js";
 import type { Change, Recomputed, Source } from "../facts/FactGraph.js";
@@ -540,6 +540,7 @@ const build = (
 		const withChecks = (
 			root: string,
 			event: EngineEvent,
+			config: OkfitConfig,
 			step: Extract<StepOutcome, { readonly _tag: "Stepped" }>,
 			recomputed: Array<Recomputed>,
 			checkRuns: Array<CheckRun>,
@@ -556,7 +557,7 @@ const build = (
 				const diagnostics = runner.diagnosticsOf(root);
 				if (diagnostics.length === 0) return step;
 				const { run } = step.step;
-				const lint = placeByProducer(run.report.lint, diagnostics);
+				const lint = placeByProducer(run.report.lint, diagnostics, loadTimeCount(run.bundle, config));
 				return { _tag: "Stepped", step: { ...step.step, run: { ...run, report: { ...run.report, lint } } } };
 			});
 
@@ -585,7 +586,10 @@ const build = (
 				});
 				// Facts a query computed since the last take are not this event's: drop them, so the log read below is the step's own.
 				facts.takeLog();
-				const stepped = step._tag === "Stepped" ? yield* withChecks(root, event, step, recomputed, checkRuns) : step;
+				const stepped =
+					step._tag === "Stepped"
+						? yield* withChecks(root, event, inputs.value.config, step, recomputed, checkRuns)
+						: step;
 				const changes = steps.publish(root, held, stepped);
 				if (changes.length > 0) recomputed.push(...facts.commit(changes).recomputed);
 				// A failed step leaves the last result as it was.

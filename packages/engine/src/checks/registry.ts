@@ -1,5 +1,6 @@
-import type { AnyCheck, Diagnostic } from "@okfit/core";
-import { CoreChecks } from "@okfit/core";
+import type { AnyCheck, Diagnostic, LoadedBundle } from "@okfit/core";
+import { CoreChecks, LintCode, OkfitConfig } from "@okfit/core";
+import { Schema } from "effect";
 
 /**
  * The checks every engine runs, in registration order. In Engine 2a one core check; the provenance checks join it.
@@ -52,16 +53,30 @@ export const rankOf = (code: string): number => {
 	return at < 0 ? PRODUCER_ORDER.length : at;
 };
 
+const isLintCode = Schema.is(LintCode);
+
 /**
- * Places the diagnostics checks produced in the coarse lint: each goes after the last coarse diagnostic whose code is
- * listed and does not rank after its own, or first when there is none. A diagnostic keeps its place among the ones
- * placed with it, and the coarse diagnostics keep theirs. A code that is not listed goes last.
+ * How many findings lead the coarse lint as the load gave them: the bundle's own lint-coded diagnostics at a severity
+ * that is not `off`, which `Validate.lint` puts ahead of every rule's output. Mirrors that function's first loop.
+ *
+ * @internal
+ */
+export const loadTimeCount = (bundle: LoadedBundle, config: OkfitConfig): number =>
+	bundle.diagnostics.filter((entry) => isLintCode(entry.code) && OkfitConfig.severityFor(config, entry.code) !== "off")
+		.length;
+
+/**
+ * Places the diagnostics checks produced in the coarse lint: each goes after the last coarse finding past the first
+ * `lead` (the load-time ones) whose code is listed and does not rank after its own, or right after the `lead` findings
+ * when there is none. A diagnostic keeps its place among the ones placed with it, and the coarse diagnostics keep theirs.
+ * A code that is not listed goes last.
  *
  * @internal
  */
 export const placeByProducer = (
 	coarse: ReadonlyArray<Diagnostic>,
 	fromChecks: ReadonlyArray<Diagnostic>,
+	lead = 0,
 ): ReadonlyArray<Diagnostic> => {
 	if (fromChecks.length === 0) return coarse;
 	const slots = new Map<number, Array<Diagnostic>>();
@@ -69,9 +84,9 @@ export const placeByProducer = (
 	const slotFor = (rank: number): number => {
 		const held = slotOfRank.get(rank);
 		if (held !== undefined) return held;
-		let slot = rank >= PRODUCER_ORDER.length ? coarse.length : 0;
+		let slot = rank >= PRODUCER_ORDER.length ? coarse.length : lead;
 		if (rank < PRODUCER_ORDER.length) {
-			for (let at = coarse.length - 1; at >= 0; at--) {
+			for (let at = coarse.length - 1; at >= lead; at--) {
 				const other = rankOf((coarse[at] as Diagnostic).code);
 				if (other <= rank && other < PRODUCER_ORDER.length) {
 					slot = at + 1;

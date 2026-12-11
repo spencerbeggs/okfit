@@ -127,9 +127,9 @@ export interface RunResult {
 	readonly legacyKeys: ReadonlyArray<string>;
 }
 
-/** The `Validate.run` span's name attribute: a bundle name is an id, never a path, and a run without one records none. */
 const isLintCode = Schema.is(LintCode);
 
+/** The `Validate.run` span's name attribute: a bundle name is an id, never a path, and a run without one records none. */
 const bundleNameAttribute = (name: string | undefined): Record<string, string> =>
 	name === undefined ? {} : { "okfit.bundle.name": name };
 
