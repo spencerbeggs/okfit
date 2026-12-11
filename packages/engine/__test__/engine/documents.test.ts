@@ -243,9 +243,10 @@ describe("documents in the engine's graph", () => {
 		Effect.gen(function* () {
 			const engine = yield* started;
 			const mine = (labels: ReadonlyArray<string>) => labels.filter((label) => label.includes("b.md"));
-			// Positive control: before the deletion the file's members are in the graph.
+			// Positive control: before the deletion the file's members are in the graph, the stored result of its check among them.
 			assert.deepStrictEqual(mine(yield* labelsOf(engine)).sort(), [
 				`parsed[${keyOf("b.md")}]`,
+				`result[broken-links\0${keyOf("b.md")}]`,
 				`text[${keyOf("b.md")}]`,
 			]);
 			const fs = yield* FileSystem.FileSystem;

@@ -1,6 +1,6 @@
 import type { Git, GitCommandError, UnknownRefError } from "@effected/git";
 import type { BundleLoadError, LoadedBundle, OkfitConfig, ValidationReport } from "@okfit/core";
-import { Bundle, OkfitConfig as OkfitConfigNS, Validate } from "@okfit/core";
+import { Bundle, LintCode, OkfitConfig as OkfitConfigNS, Validate } from "@okfit/core";
 import type {
 	ConceptOutsideRepositoryError,
 	ConceptSignal,
@@ -12,7 +12,7 @@ import type {
 } from "@okfit/profiles";
 import { Provenance, Publications, Trust } from "@okfit/profiles";
 import type { DateTime, FileSystem, Path, PlatformError } from "effect";
-import { Context, Effect, Option } from "effect";
+import { Context, Effect, Option, Schema } from "effect";
 import type { Digest } from "effect/crypto";
 import type { MigrationFinding } from "../migrate/findings.js";
 import { migrationFindings } from "../migrate/findings.js";
@@ -99,6 +99,14 @@ export interface RunOptions {
 	 * name; absent, the span carries the config's `[bundle].name`, or no name when it declares none.
 	 */
 	readonly bundleName?: string;
+	/**
+	 * Codes the engine runs as registered checks: `run` leaves their rules out of the coarse lint (`Validate`'s `skip`)
+	 * and, when `generated-at-drift` is among them, does not call `Provenance.lint`. The caller adds what those checks
+	 * report. Absent, `run` reports every code itself.
+	 *
+	 * @internal
+	 */
+	readonly moved?: ReadonlySet<string>;
 }
 
 /** @public */
@@ -120,6 +128,8 @@ export interface RunResult {
 }
 
 /** The `Validate.run` span's name attribute: a bundle name is an id, never a path, and a run without one records none. */
+const isLintCode = Schema.is(LintCode);
+
 const bundleNameAttribute = (name: string | undefined): Record<string, string> =>
 	name === undefined ? {} : { "okfit.bundle.name": name };
 
@@ -168,8 +178,10 @@ export const run = (
 > =>
 	Effect.gen(function* () {
 		const bundle = options.bundle ?? (yield* Bundle.load({ root: options.root }));
+		const skip = new Set([...(options.moved ?? [])].filter(isLintCode));
 		const report = Validate.all(bundle, options.config, {
 			now: options.now,
+			...(skip.size === 0 ? {} : { skip }),
 			...(options.configPath === undefined ? {} : { configPath: options.configPath }),
 		});
 		const profileDiagnostics = Option.match(options.profile, {
@@ -178,7 +190,7 @@ export const run = (
 		});
 		const severity = OkfitConfigNS.severityFor(options.config, "generated-at-drift");
 		const provenance =
-			severity === "off"
+			severity === "off" || options.moved?.has("generated-at-drift") === true
 				? []
 				: yield* Provenance.lint(bundle, options.config, { skipGitTier: options.skipProvenance === true });
 		const signals = yield* Trust.signals(bundle, options.config, options.now);

@@ -1,11 +1,13 @@
 import type { Git } from "@effected/git";
 import type { AppDirs, Xdg } from "@effected/xdg";
-import type { BundleLoadError, LinkGraph, LoadedBundle } from "@okfit/core";
+import type { AnyCheck, BundleLoadError, LinkGraph, LoadedBundle } from "@okfit/core";
 import { Bundle, Graph } from "@okfit/core";
 import type { ConceptSignal, GitHistory } from "@okfit/profiles";
 import type { DateTime, Graph as EffectGraph, PlatformError, Scope } from "effect";
 import { Context, Effect, FileSystem, Option, Path, Result, Semaphore, Tracer } from "effect";
 import type { Digest } from "effect/crypto";
+import { BUILTIN_CHECKS, placeByProducer } from "../checks/registry.js";
+import { makeRunner } from "../checks/runner.js";
 import type { BundleEntry } from "../config/set.js";
 import type { Change, Recomputed, Source } from "../facts/FactGraph.js";
 import { make as makeFactGraph, set } from "../facts/FactGraph.js";
@@ -28,6 +30,7 @@ import { makeDocumentReads, makeDocuments } from "./documents.js";
 import type {
 	BundleInputs,
 	BundleOutcome,
+	CheckRun,
 	EngineBundle,
 	EngineChange,
 	EngineEvent,
@@ -39,7 +42,7 @@ import type { FolderPlan, FoldersShape } from "./folders.js";
 import { NO_PLAN, isFolderChange, makeFolders } from "./folders.js";
 import { renderDiagnostics } from "./render.js";
 import { identical, sameOption } from "./same.js";
-import type { RootPrep } from "./setStep.js";
+import type { RootPrep, StepOutcome } from "./setStep.js";
 import { makeSetSteps } from "./setStep.js";
 
 /**
@@ -200,6 +203,15 @@ export interface EngineShape extends Engine {
 }
 
 /**
+ * What only the engine's own tests choose: the checks an engine runs, in place of the built-in ones.
+ *
+ * @internal
+ */
+export interface EngineExtra {
+	readonly checks?: ReadonlyArray<AnyCheck>;
+}
+
+/**
  * The two sources one bundle owns.
  *
  * @internal
@@ -252,6 +264,7 @@ const isBufferEdit = (event: EngineEvent): boolean => event.validate === "none" 
 const build = (
 	options: EngineOptions,
 	folderContext: Option.Option<Context.Context<EngineFolderServices>>,
+	checks: ReadonlyArray<AnyCheck>,
 ): Effect.Effect<EngineShape, never, EngineServices | Scope.Scope> =>
 	Effect.gen(function* () {
 		const path = yield* Path.Path;
@@ -345,6 +358,17 @@ const build = (
 		};
 		/** Every root with inputs that encloses the file, in the order the roots were first seen. */
 		const ownersOf = (file: string): ReadonlyArray<string> => rootsWithInputs().filter((root) => owns(root, file));
+		// The codes the engine runs as checks: the coarse step leaves them out, and the runner puts them back.
+		const moved: ReadonlySet<string> = new Set(
+			checks.filter((check) => check.status === "implemented").flatMap((check) => check.codes),
+		);
+		const runner = makeRunner({
+			facts,
+			documents: documentFacts,
+			checks,
+			context: Context.add(context, FileSystem.FileSystem, fileSystem),
+			inputsOf: (root) => sourcesOf(root).inputs,
+		});
 		const steps = makeSetSteps({
 			facts,
 			reads: documentReads,
@@ -352,6 +376,7 @@ const build = (
 			fileSystem,
 			context,
 			options,
+			moved,
 			isPinned: (root) => pinSet.has(root),
 			owners: () => folders?.owners() ?? new Map(),
 			stateOf: (folder) => folders?.folder(folder) ?? Option.none(),
@@ -460,6 +485,7 @@ const build = (
 						steps.forget(root);
 						// Its documents go with its result: the next step reads the bundle afresh.
 						documentReads.forget(root);
+						runner.release(root);
 						if (!retired.has(root) || Option.isSome(facts.current(held.inputs))) {
 							byFile.remove(root);
 							rendered.remove(root);
@@ -506,6 +532,34 @@ const build = (
 			return [...new Set(choice.map((root) => path.resolve(root)))].filter((root) => withInputs.includes(root));
 		};
 
+		/**
+		 * Runs the checks a step's event owes for the root, stores their results and answers the step with their
+		 * diagnostics placed in its lint, where the coarse step had them. The results are committed and the answer built with
+		 * no yield between them, so the step published after them is never one result behind.
+		 */
+		const withChecks = (
+			root: string,
+			event: EngineEvent,
+			step: Extract<StepOutcome, { readonly _tag: "Stepped" }>,
+			recomputed: Array<Recomputed>,
+			checkRuns: Array<CheckRun>,
+		): Effect.Effect<StepOutcome> =>
+			Effect.gen(function* () {
+				const known = documentFacts.files(root);
+				const files = known === undefined ? [] : [...known].filter((file) => file.endsWith(".md"));
+				runner.prune(root, files);
+				const owed = runner.due(root, event.tier, files);
+				const stored = yield* runner.run(owed, event.now);
+				for (const { check, file } of owed) checkRuns.push({ id: check.id, root, file });
+				recomputed.push(...facts.takeLog());
+				if (stored.length > 0) recomputed.push(...facts.commit(stored).recomputed);
+				const diagnostics = runner.diagnosticsOf(root);
+				if (diagnostics.length === 0) return step;
+				const { run } = step.step;
+				const lint = placeByProducer(run.report.lint, diagnostics);
+				return { _tag: "Stepped", step: { ...step.step, run: { ...run, report: { ...run.report, lint } } } };
+			});
+
 		/** Validates one bundle and, when its step succeeds, commits its result. */
 		const validate = (
 			root: string,
@@ -513,6 +567,7 @@ const build = (
 			references: ReadonlyMap<string, ReferenceContext> | undefined,
 			prepared: ReadonlyMap<string, RootPrep>,
 			recomputed: Array<Recomputed>,
+			checkRuns: Array<CheckRun>,
 		): Effect.Effect<BundleOutcome> =>
 			Effect.gen(function* () {
 				const held = bundles.get(root);
@@ -530,7 +585,8 @@ const build = (
 				});
 				// Facts a query computed since the last take are not this event's: drop them, so the log read below is the step's own.
 				facts.takeLog();
-				const changes = steps.publish(root, held, step);
+				const stepped = step._tag === "Stepped" ? yield* withChecks(root, event, step, recomputed, checkRuns) : step;
+				const changes = steps.publish(root, held, stepped);
 				if (changes.length > 0) recomputed.push(...facts.commit(changes).recomputed);
 				// A failed step leaves the last result as it was.
 				if (step._tag === "Failed") return { _tag: "Failed", error: step.error } as const;
@@ -566,11 +622,12 @@ const build = (
 			const applied = yield* applying.withPermit(apply(event, plan));
 			const recomputed: Array<Recomputed> = [...applied.recomputed];
 			const outcomes = new Map<string, BundleOutcome>();
+			const checkRuns: Array<CheckRun> = [];
 			const roots = selectRoots(event, applied.touched, applied.folders.size > 0);
 			// The set step: once per folder that this event resolved or whose bundles it validates, before any of them runs.
 			const prepared = yield* steps.prepare({ event, roots, resolved: applied.folders });
 			for (const root of roots) {
-				outcomes.set(root, yield* validate(root, event, references, prepared, recomputed));
+				outcomes.set(root, yield* validate(root, event, references, prepared, recomputed, checkRuns));
 			}
 			const outcome: EventOutcome = {
 				sequence: applied.sequence,
@@ -580,6 +637,7 @@ const build = (
 				decoded: applied.delta.decoded,
 				folders: applied.folders,
 				recomputed,
+				checkRuns,
 			};
 			return outcome;
 		});
@@ -712,8 +770,11 @@ const build = (
  *
  * @internal
  */
-export const make = (options: EngineOptions): Effect.Effect<EngineShape, never, EngineServices | Scope.Scope> =>
-	build(options, Option.none());
+export const make = (
+	options: EngineOptions,
+	extra: EngineExtra = {},
+): Effect.Effect<EngineShape, never, EngineServices | Scope.Scope> =>
+	build(options, Option.none(), extra.checks ?? BUILTIN_CHECKS);
 
 /**
  * Builds an engine that also takes `FolderAdded`, `FolderRemoved` and project and local config changes: it resolves each
@@ -723,10 +784,11 @@ export const make = (options: EngineOptions): Effect.Effect<EngineShape, never, 
  */
 export const makeForFolders = (
 	options: EngineOptions,
+	extra: EngineExtra = {},
 ): Effect.Effect<EngineShape, never, EngineFolderServices | Scope.Scope> =>
 	Effect.gen(function* () {
 		const captured = yield* capturedServices<EngineFolderServices>();
-		return yield* build(options, Option.some(captured));
+		return yield* build(options, Option.some(captured), extra.checks ?? BUILTIN_CHECKS);
 	});
 
 /**

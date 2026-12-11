@@ -110,7 +110,8 @@ src/
                                 runEntries and the event and state types) is in the barrel, the rest is internal (see
                                 `okf/modules/engine.md#the-engine`)
     Engine.ts               -- makeEngine (public; `makeForFolders` under its public name), Engine, EngineOptions,
-                                EngineFolderServices (public); make (internal, pins only: the engine's own tests build it), makeForFolders, EngineShape (internal: Engine plus `snapshot`
+                                EngineFolderServices (public); make (internal, pins only: the engine's own tests build it), makeForFolders
+                                (both take a last `EngineExtra { checks? }` that replaces `BUILTIN_CHECKS`; only tests pass it), EngineShape (internal: Engine plus `snapshot`
                                 and a `dispatch` that answers `recomputed`): events in, two lanes (the edit lane and the step
                                 queue, one apply turn for both), queries from committed state. Both capture the building fiber's
                                 services without its `Tracer.ParentSpan` (`capturedServices`), so a step's spans sit under the
@@ -138,6 +139,14 @@ src/
                                 that records nothing until the resolution's outcome is known
     render.ts               -- renderDiagnostics, rejectionDiagnostics (a rejection's text is untrusted)
     same.ts                 -- sameOption, identical: the equality a source uses
+  checks/                   -- the check runner over the fact graph (internal): registry.ts (BUILTIN_CHECKS, PRODUCER_ORDER: the codes in the
+                                coarse step's report order, placeByProducer: puts a check's findings in the coarse lint where the step had them),
+                                runner.ts (makeRunner: `due` the runs a check owes a root (a check whose read facts' revisions or whose codes'
+                                `severity[<root>\0<code>]` facts moved, or with no stored result; a code `off` is not run; an opaque check runs on
+                                every `full` event and never on an `edit` one), `run` them and answer the changes that store each result in the
+                                `result[<id>\0<root>\0<file>]` source family (a failed run is one diagnostic naming the check), `diagnosticsOf`,
+                                `prune` and `release`). The engine runs it after each step and merges the diagnostics into the published
+                                `RunResult.report.lint`; `RunOptions.moved` leaves the codes it runs out of the coarse step
   facts/                    -- the fact graph (FactGraph.ts, snapshot.ts, errors.ts): internal, not in the barrel; the only
                                 code that may import `effect/reactivity`; see `okf/decisions/fact-graph-on-effect-reactivity.md`
   external/

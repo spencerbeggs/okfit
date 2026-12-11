@@ -34,6 +34,8 @@ export interface StepRequest {
 	readonly tier: RevalidateTier;
 	/** Whether the full tier runs the git-backed untracked-resource lint. */
 	readonly untracked: boolean;
+	/** The codes the engine runs as registered checks: the coarse run leaves them out. */
+	readonly moved: ReadonlySet<string>;
 	readonly references?: ReferenceContext | undefined;
 	/**
 	 * How the step gets the bundle of `inputs.root`: the engine's documents, brought up to date through the overlay file
@@ -66,6 +68,7 @@ export const bundleStep = Effect.fn("Engine.bundleStep")(function* (
 		now: request.now,
 		skipProvenance: request.tier === "edit",
 		skipUntracked: !request.untracked,
+		moved: request.moved,
 		bundle,
 		...(request.references === undefined ? {} : { references: request.references }),
 		...(request.target === undefined ? {} : { target: request.target }),

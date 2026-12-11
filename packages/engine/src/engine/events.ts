@@ -192,4 +192,18 @@ export interface EventOutcome extends EngineOutcome {
 	 * facts a query computed between events are not the event's.
 	 */
 	readonly recomputed: ReadonlyArray<Recomputed>;
+	/** The check runs this event made, in order: the check, the bundle root and, for a document-scope check, the file. */
+	readonly checkRuns: ReadonlyArray<CheckRun>;
+}
+
+/**
+ * One run of a check: its id, the bundle root and the bundle-relative file of a document-scope run (`undefined` for any
+ * other scope).
+ *
+ * @internal
+ */
+export interface CheckRun {
+	readonly id: string;
+	readonly root: string;
+	readonly file: string | undefined;
 }

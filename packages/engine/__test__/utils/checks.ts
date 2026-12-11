@@ -1,0 +1,51 @@
+import type { AnyCheck, CheckReads, CheckScope, CheckStatus } from "@okfit/core";
+import { Check, Diagnostic } from "@okfit/core";
+import { Effect } from "effect";
+
+/** A fixture check that runs: how many times, and for which scope keys, in order. */
+export interface Probe {
+	readonly check: AnyCheck;
+	/** The `file` of every run, in order (`""` for a run with none). */
+	readonly runs: Array<string>;
+}
+
+/** What a fixture check is declared with. */
+export interface ProbeOptions {
+	readonly id: string;
+	readonly code: string;
+	readonly scope: CheckScope;
+	readonly reads: CheckReads;
+	readonly status?: CheckStatus;
+	readonly kind?: "memoized" | "opaque";
+	/** The diagnostics a run gives; the default is none. */
+	readonly give?: (input: { readonly file: string | undefined }) => ReadonlyArray<Diagnostic>;
+	/** Replaces the whole run: a failure, a defect. */
+	readonly effect?: Effect.Effect<ReadonlyArray<Diagnostic>, unknown>;
+}
+
+/** A check that counts its runs and gives what `give` says; it never touches a service. */
+export const probe = (options: ProbeOptions): Probe => {
+	const runs: Array<string> = [];
+	const declaration = {
+		id: options.id,
+		codes: [options.code],
+		source: "core.lint",
+		scope: options.scope,
+		status: options.status ?? "implemented",
+		reads: options.reads,
+		run: ({ file }: { readonly file: string | undefined }) =>
+			Effect.suspend(() => {
+				runs.push(file ?? "");
+				return options.effect ?? Effect.succeed(options.give?.({ file }) ?? []);
+			}),
+	} as const;
+	const check =
+		options.kind === "opaque"
+			? Check.make({ ...declaration, kind: "opaque" })
+			: Check.make({ ...declaration, kind: "memoized" });
+	return { check, runs };
+};
+
+/** One finding of `code` in `file`, as a check would give it. */
+export const finding = (file: string, code: Diagnostic["code"], message: string): Diagnostic =>
+	Diagnostic.make({ file, code, severity: "error", message });

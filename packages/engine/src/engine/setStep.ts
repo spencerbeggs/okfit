@@ -60,6 +60,8 @@ export interface SetStepEnv {
 	readonly fileSystem: FileSystem.FileSystem;
 	readonly context: Context.Context<EngineServices>;
 	readonly options: EngineOptions;
+	/** The codes the engine runs as registered checks: a step's coarse run leaves them out. */
+	readonly moved: ReadonlySet<string>;
 	readonly isPinned: (root: string) => boolean;
 	readonly owners: () => ReadonlyMap<string, FolderOwner>;
 	readonly stateOf: (folder: string) => Option.Option<FolderState>;
@@ -276,6 +278,7 @@ export const makeSetSteps = (env: SetStepEnv): SetSteps => {
 					now: event.now,
 					tier: event.tier,
 					untracked: env.options.untracked,
+					moved: env.moved,
 					references: prep === undefined ? references : prep.references,
 					readBundle: env.reads.refresh({ root, tier: event.tier, recomputed }),
 					target: event.target,
