@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-11T05:11:58Z
+  at: 2026-12-11T06:23:34Z
 x-okfit-integrity:
   generated:
-    body: d504542964482944
+    body: 68a6bd44bee1431a
 ---
 
 # Core
@@ -269,7 +269,7 @@ when a check reruns ([A check is declared in core as data with an Effect run,
 and the engine reruns it by what it read](../decisions/engine-check-contract.md)).
 
 - **A check is data.** `Check.make` takes an `id`, the `codes` it may emit (at
-  least one, each a core code or a namespaced `<namespace>/<name>`), a report
+  least one, each a core code), a report
   `source`, a `scope` (`CheckScope`: `document`, `bundle` or `set`), a `status`
   (`CheckStatus`: `implemented`, `planned` or `unavailable`), the facts it
   `reads` by name, a `kind` and a `run`. `run` receives the root, the file of a
@@ -278,9 +278,12 @@ and the engine reruns it by what it read](../decisions/engine-check-contract.md)
   `RefreshPolicy` (`maxAge`, or a pure `check` over its own facts, the result's
   age and `now`, answering a boolean or `Check.refresh(reason)` /
   `Check.reuse(reason)`). `Check.make` throws on a check with no code, a code
-  that is neither a core code nor namespaced, a memoized check that declares
-  `refresh`, and a bundle- or set-scope check that reads a document-scope fact.
-  `AnyCheck` types a registry.
+  that is not a core code (a namespaced code cannot be emitted, since
+  `Diagnostic.code` is a closed union, until #598), a memoized check that declares
+  `refresh`, and a bundle- or set-scope check that reads a document-scope fact. The
+  types limit a memoized check's requirements to `Digest`, so one that needs
+  `FileSystem` or `Git` must be opaque; a memoized check must not read `now`, which
+  is no recorded read, until the clock is a fact. `AnyCheck` types a registry.
 - **Facts are keys.** `Facts.Document` (one document's `ParsedFile`, document
   scope), `Facts.LinkTargets` and `Facts.Bundle` (bundle scope) are typed
   handles; the engine resolves them to values. A document-scope check may read a

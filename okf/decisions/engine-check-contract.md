@@ -28,11 +28,11 @@ sources:
     title: The engine foundation epic.
 generated:
   by: okfit/claude-code
-  at: 2026-12-11T05:11:58Z
+  at: 2026-12-11T06:23:34Z
 status: draft
 x-okfit-integrity:
   generated:
-    body: b0d66e8ba10e6783
+    body: 58bf60cf5511bdde
 ---
 
 # A check is declared in core as data with an Effect run, and the engine reruns it by what it read
@@ -50,7 +50,10 @@ checks and should not edit a sequence. This Decision records the contract
 those checks are written against and the runner that runs them. It covers the
 first slice, the contract, the document split and two checks moved out of the
 coarse step (tracked by issue 595 under epic 591); the rest of the lints move
-later behind the same contract.
+later behind the same contract. The split changed one outcome, ruled by Spencer:
+the old provenance lint returned nothing at the first concept that needed git
+outside a repository and dropped the tier-1 findings it had collected, and the
+checks report them.
 
 ## Decision
 
@@ -61,21 +64,30 @@ engine's `engine/documents.ts` holds as sources (one per file's text, one for
 the walk) and facts over them.
 
 - **A check is data and an Effect (Spencer).** It declares its `id`, the
-  `codes` it may emit (at least one, each a core code or a namespaced
-  `<namespace>/<name>`), its report `source`, `scope` (`document`, `bundle` or
-  `set`), `status` (`implemented`, `planned`, `unavailable`), the facts it
-  `reads` and a `kind`. `run` is an Effect, so a newer edit can interrupt it,
-  its failure is typed and it has a span. A planned check never runs. A check
-  may emit several codes; `[lint]` stays keyed by code and a check is skipped
-  only when every one of its codes is `off`.
-- **Requirements decide memoization (Spencer).** A `memoized` check runs
-  again only when the revision of a fact it read moved, or of the severity of
-  one of its codes. A fact's revision moves only when its value changes under
-  its equality, so a reparse that gives an equal link graph does not rerun
-  `broken-links`. A check that needs raw I/O (`FileSystem`, `Git`, `HttpClient`)
-  is `opaque`: the engine cannot see what it reads. `Check.make` refuses a
-  memoized check that declares `refresh`, a check with no code, and a bundle- or
-  set-scope check that reads a document-scope fact.
+  `codes` it may emit (at least one, each a core code: a namespaced code cannot
+  be emitted until `Diagnostic.code` admits one, #598), its report `source`,
+  `scope` (`document`, `bundle` or `set`), `status` (`implemented`, `planned`,
+  `unavailable`), the facts it `reads` and a `kind`. `run` is an Effect, so its
+  failure is typed and it has a span. A planned check never runs. A check may
+  emit several codes; `[lint]` stays keyed by code and a check is skipped only
+  when every one of its codes is `off`. A diagnostic whose code the check did not
+  declare is dropped and replaced by one failure naming the check.
+- **The kind is declared, and a memoized check's requirements are typed
+  (Spencer).** A `memoized` check runs again only when the revision of a fact it
+  read moved, or of the severity of one of its codes. A fact's revision moves
+  only when its value changes under its equality, so a reparse that gives an equal
+  link graph does not rerun `broken-links`. Every revision comes from one counter
+  for the whole graph, so a number is never repeated across the lifetimes of a
+  member that was released and built afresh, and a stored result is never served
+  for different content. A check that needs raw I/O (`FileSystem`, `Git`,
+  `HttpClient`) is `opaque`: the engine cannot see what it reads. `Check.make`
+  types a memoized check's requirements down to the services core can name
+  (today `Digest`), so a memoized check that requires `FileSystem` or `Git` does
+  not compile; it throws on a memoized check that declares `refresh`, a check with
+  no code, a namespaced code, and a bundle- or set-scope check that reads a
+  document-scope fact. A memoized check must not read `CheckInput.now`: the clock
+  is no recorded read, so the result would be reused with a stale clock until the
+  clock is a fact (planned for the 2b ports).
 - **Trust is assumed (Spencer).** Profile code runs in the okfit process with
   the user's permissions. Limiting what a check may require is for knowing when
   to rerun it, not for containing it; the protection is the checkout trust and
@@ -88,35 +100,43 @@ the walk) and facts over them.
   a synchronous pure `check` over the facts it lists, the age and `now`, which
   answers a boolean or `Check.refresh(reason)` / `Check.reuse(reason)`. A check
   with no policy runs on every full event. The reason is stored with the result.
-  A policy that throws reruns the check and adds one error diagnostic naming the
-  failure. A clock behind the result's `ranAt` makes the check due, and the
-  policy is not asked.
+  A policy that throws reruns the check and adds one diagnostic naming the
+  failure, and the result that carries it is owed again on the next full event,
+  whatever the policy then answers. A clock behind the result's `ranAt` makes the
+  check due, and the policy is not asked.
 - **Results stay in memory (Spencer).** Each result is a member of the
   `result` source family, keyed by check id, root and file, and holds the
   diagnostics, the revisions the run read, when it ran and the reason. The
-  language server and the MCP server keep results for their lifetime and the
-  CLI starts empty each run. The key is built so it can be persisted, which
+  language server keeps results for its lifetime; the MCP server builds an engine
+  per call and keeps none, and the CLI starts empty each run. The key is built so
+  it can be persisted, which
   waits for the first network check. A refresh request is an `EngineEvent`
   field (`refresh`) that runs every opaque check again for that one event; the
   language server offers it as `okfit.lsp.refresh` and the MCP `validate_bundle`
-  as `refresh: true`. There is no CLI `--refresh` flag until results persist,
-  since a CLI run has none to ignore.
-- **A failed run is one diagnostic.** A check whose run fails is stored as one
-  error diagnostic that names the check, and the other checks still report. A
-  typed git failure in the git provenance check is such a diagnostic; before
-  this change it failed the whole bundle step. A refusal of the repository's git
-  config (`RepositoryConfigRefusedError`) is a trust refusal, not a finding, and
-  still fails the call. This is the behaviour as built, and Spencer has the
-  git-failure case under review: he may change it.
+  as `refresh: true`, which only marks the run, since the MCP engine holds no
+  result. There is no CLI `--refresh` flag until results persist, since a CLI run
+  has none to ignore. A newer language-server event does not interrupt a check
+  that is running.
+- **A failed run is one diagnostic (Spencer).** A check whose run fails, by a
+  typed failure or a defect, is stored as one diagnostic that names the check,
+  under the first of its codes that is not `off` and at that code's configured
+  severity, and the other checks still report. The cause is not lost: it is
+  logged as a warning, and the `Check.run` span ends as a failure or a defect.
+  A typed git failure in the git provenance check is such a diagnostic, so
+  `okfit validate`, the language server and the MCP server report it as a finding
+  under `generated-at-drift`, where `okfit lint` (`Provenance.lint`) still fails
+  on the same git error; Spencer confirmed the diagnostic direction on
+  2026-12-11. A refusal of the repository's git config
+  (`RepositoryConfigRefusedError`) is a trust refusal, not a finding, and fails
+  the call. A failed result is stored like any other: a memoized check keeps it
+  until its reads move, and an opaque one runs again on the next full event.
 - **Two checks of one code get distinct ids.** An id is the check's own name
   and equals its code only when it emits one. `generated-at-drift` is two
   checks, `generated-at-drift-body` (tier 1, per document, memoized) and
   `generated-at-drift-git` (tier 2, per bundle, opaque with no policy). The
   runner refuses two checks of one id.
-- **Outside git, tier-1 provenance findings are reported (Spencer).** The old
-  lint returned nothing at the first concept that needed git and threw away the
-  tier-1 findings it had already collected; the split reports them. This is the
-  one named exception to "no lint changes what it reports", and it reaches
+- **Outside git, tier-1 provenance findings are reported (Spencer).** This is
+  the one named exception to "no lint changes what it reports", and it reaches
   `okfit lint` as well, because `Provenance.lint` is the two checks in sequence.
 - **The report keeps its order.** The runner merges check results into the
   coarse lint by the old producer order (`PRODUCER_ORDER`), so the stored parity
@@ -148,16 +168,15 @@ the walk) and facts over them.
 
 Each of these is a known edge, stated as the code stands.
 
-- **A kept finding can sit at a stale range.** An opaque check keeps its last
-  result through keystrokes, so a git finding keeps the range it had at the
-  last full event while the buffer moves; it can sit beside a fresh tier-1
-  finding. Spencer has this question under review.
+- **A kept finding is withheld for a file being edited (Spencer).** An opaque
+  check keeps its last result through keystrokes, but on the `edit` tier the
+  diagnostics of any file whose parse moved since the result was made are
+  withheld until the next full run, so a git finding never sits at a range read
+  from older text. A file the keystroke did not touch keeps its findings.
 - A run that is owed and not run (an interrupted event) leaves the stored
   result as it was; only completed runs are stored.
 - `set` scope exists in the contract only. The runner refuses to register an
   implemented set-scope check.
-- The kind is declared (`memoized` or `opaque`), and the types do not yet
-  tie it to the requirement channel: a memoized check's `R` is not constrained.
 - A check's span, `Check.run`, carries the check's id, scope and whether a
   refresh asked for the run; it carries no project path
   ([Telemetry export at the three entry points](../interfaces/telemetry.md)).

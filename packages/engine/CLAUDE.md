@@ -153,17 +153,22 @@ src/
                                   answers refresh (`maxAge`: age at the event's `now` >= it; `check`: asked on every `full`
                                   event over the facts it lists; no policy: every `full` event)
                                 - a result stamped after the event's `now` is owed without asking the policy; a `check`
-                                  that throws reruns the check and adds one error diagnostic naming the failure
+                                  that throws reruns the check and adds one diagnostic naming the failure, and the result
+                                  that carries it is owed again on the next `full` event
                                 - the answer's reason is stored on the result; each run opens a `Check.run` span, ids and
                                   roles only
-                                - results go in the `result[<id>\0<root>\0<file>]` source family; a failed run is one
-                                  diagnostic naming the check
+                                - results go in the `result[<id>\0<root>\0<file>]` source family; a failed run (a typed
+                                  failure or a defect) is one diagnostic naming the check, under the first code that is not
+                                  `off` at its configured severity, its cause logged and its span ended as a failure or a
+                                  defect; a diagnostic of an undeclared code is dropped for one such diagnostic; on an `edit`
+                                  event an opaque result withholds the diagnostics of a file whose parse moved since it ran
                                 The engine runs it after each step and merges the diagnostics into the published
                                 `RunResult.report.lint`; `RunOptions.moved` leaves the codes it runs out of the coarse step
   facts/                    -- the fact graph (FactGraph.ts, snapshot.ts, errors.ts): internal, not in the barrel; the only
                                 code that may import `effect/reactivity`; sources, facts, families and source families
                                 (keyed sources, `remove` releases a member), a revision for every node (a fact's moves only
-                                when its value changes); see `okf/decisions/fact-graph-on-effect-reactivity.md`
+                                when its value changes; every revision is drawn from one counter for the graph, so a number is
+                                never repeated across a member's lifetimes); see `okf/decisions/fact-graph-on-effect-reactivity.md`
   external/
     ExternalReferences.ts    -- ReferenceState, ReferenceCheck, ExternalReferences.layerNoop
                                  (phase 7 adds layerHttp)

@@ -9,10 +9,10 @@ tags:
   - architecture
 generated:
   by: okfit/claude-code
-  at: 2026-12-11T05:11:58Z
+  at: 2026-12-11T06:23:34Z
 x-okfit-integrity:
   generated:
-    body: 41caaab7d8571f98
+    body: 706d338797d8cf0a
   verified:
     by: human:spencer
     at: 2026-12-11T05:46:11Z
@@ -628,7 +628,9 @@ string, source families (keyed sources, each made on first use and released with
 as an Effect `Graph`. A source's revision moves with each write that changes it;
 a fact's moves only when a compute's result is not equal to the one before it
 under the fact's equality, so a recompute that gives an equal value leaves it,
-which is what lets a check record the revisions it read. It is
+which is what lets a check record the revisions it read. Every move takes the next
+number of one counter for the whole graph, so a number is never repeated, not even
+by a member that was released and built afresh. It is
 okfit's own contract over Effect's unstable `effect/reactivity`, internal to
 the package: `src/index.ts` exports nothing from it, and [the engine](#the-engine)
 below is its one user. Computes are synchronous, failures come back as `Result`
@@ -977,25 +979,35 @@ runs it:
   lists and the age; no policy at all means every `full` event. The answer's
   reason is stored with the result. A result stamped after the event's `now`
   (the clock moved back) is owed without asking the policy, and a policy that
-  throws reruns the check and adds one error diagnostic naming the failure.
+  throws reruns the check and adds one diagnostic naming the failure; the result
+  that carries it is owed again on the next `full` event, whatever the policy then
+  answers.
 - A run is an Effect under a `Check.run` span (id, scope and refresh only, never
   a path), served from the engine's services and the overlay file system, and
-  under the trust of the repository the bundle sits in. A run that fails stores
-  one error diagnostic naming the check, so the other checks still report; a
-  typed git failure in the git check is such a diagnostic, where before the
-  coarse step it failed the bundle's step (Spencer has that under review). A
-  refusal of the repository's git config is no finding: it fails the bundle or
-  refuses the declared checkout as it did before checks existed.
+  under the trust of the repository the bundle sits in. A run that fails, by a
+  typed failure or a defect, stores one diagnostic naming the check, so the other
+  checks still report; it sits under the first of the check's codes that is not
+  `off`, at that code's configured severity. The cause is logged as a warning and
+  ends the `Check.run` span as a failure or a defect, so a bug in a check shows in
+  a trace. A typed git failure in the git check is such a diagnostic. A diagnostic
+  of a code the check did not declare is dropped and replaced by one such
+  diagnostic. A refusal of the repository's git config is no finding: it fails the
+  bundle or refuses the declared checkout.
 - Each result is stored in one commit as a member of the `result` source family
   (key: the check id, the root and the file), and the step's report is built
-  from them with no yield between, so what the step publishes is never one
-  result behind. Results live in memory for the engine's lifetime: the language
-  server's and the MCP server's window keeps them, the CLI starts empty each run,
-  and there is no CLI `--refresh` flag until results persist. The language server
-  asks for a refresh with `okfit.lsp.refresh` and the MCP `validate_bundle` with
-  `refresh: true`; either runs every opaque check again for that one event.
-  `validate_bundle` builds an engine per call and holds no result, so its flag
-  only marks the run.
+  from them in the same synchronous run; the step is published after that, which
+  is an interruption point, so an interrupted event can leave results one step
+  ahead of what was published, and the next event publishes them. On an `edit`
+  event an opaque check's kept result withholds the diagnostics of any file whose
+  parse moved since the result was made (their ranges were read from older text),
+  and the next `full` run of the check brings them back. Results live in memory
+  for the engine's lifetime: the language server's window keeps them, while the
+  MCP server builds an engine per call and the CLI starts empty each run, so
+  neither holds a result, and there is no CLI `--refresh` flag until results
+  persist. The language server asks for a refresh with `okfit.lsp.refresh` and the
+  MCP `validate_bundle` with `refresh: true`; either runs every opaque check again
+  for that one event, so the MCP flag only marks the run. A newer language-server
+  event does not interrupt a check that is already running.
 
 ### A step failure is a value
 
