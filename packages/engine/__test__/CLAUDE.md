@@ -7,9 +7,10 @@ The root `vitest.config.ts` lists this package as a Vitest project. Tests live h
 
 ```text
 __test__/
-  checks/              # checks/{runner,brokenLinks,registry}.test.ts: which checks an event reran (`EventOutcome.checkRuns`, over fixture
+  checks/              # checks/{runner,brokenLinks,provenance,registry}.test.ts: which checks an event reran (`EventOutcome.checkRuns`, over fixture
                         # checks from utils/checks.ts), a code set to `off`, a failed run, a planned check, and `broken-links` as a check
-                        # at parity with `runSet` and with the coarse rule
+                        # at parity with `runSet` and with the coarse rule; provenance.test.ts: the two `generated-at-drift` checks (a keystroke
+                        # skips the git one and keeps its result; outside git tier 1 still reports), over utils/provenance.ts's committed-tree doubles
   config/              # config/anchor.ts, config/layer.ts, config/resolve.ts
   context/             # context/run.ts
   engine/              # engine/{configFiles,bundleLayer,bundleStep,folders,folderStaging,folderValidate,render,run}.test.ts

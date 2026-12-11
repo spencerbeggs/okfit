@@ -1,13 +1,19 @@
 import type { AnyCheck, Diagnostic, LoadedBundle } from "@okfit/core";
 import { CoreChecks, LintCode, OkfitConfig } from "@okfit/core";
+import { Provenance } from "@okfit/profiles";
 import { Schema } from "effect";
 
 /**
- * The checks every engine runs, in registration order. In Engine 2a one core check; the provenance checks join it.
+ * The checks every engine runs, in registration order. In Engine 2a: core's `broken-links`, then provenance's two
+ * `generated-at-drift` checks (the body digest per document, then git history for the bundle).
  *
  * @internal
  */
-export const BUILTIN_CHECKS: ReadonlyArray<AnyCheck> = [CoreChecks.brokenLinks];
+export const BUILTIN_CHECKS: ReadonlyArray<AnyCheck> = [
+	CoreChecks.brokenLinks,
+	Provenance.bodyCheck,
+	Provenance.gitCheck,
+];
 
 /**
  * The codes of a report in the order the coarse step gives them: core's `LINT_RULES` order, then `generated-at-drift`.

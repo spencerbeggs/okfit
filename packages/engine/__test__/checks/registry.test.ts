@@ -1,13 +1,14 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { Diagnostic } from "@okfit/core";
 import { CoreChecks, LintCode } from "@okfit/core";
+import { Provenance } from "@okfit/profiles";
 import { Schema } from "effect";
 import { BUILTIN_CHECKS, PRODUCER_ORDER, placeByProducer, rankOf } from "../../src/checks/registry.js";
 import { finding } from "../utils/checks.js";
 
 describe("the registry", () => {
-	it("registers broken-links first, and every code it lists is a lint code the producer order places", () => {
-		assert.deepStrictEqual(BUILTIN_CHECKS, [CoreChecks.brokenLinks]);
+	it("registers broken-links first, then provenance's two checks; every code they list is a lint code the producer order places", () => {
+		assert.deepStrictEqual(BUILTIN_CHECKS, [CoreChecks.brokenLinks, Provenance.bodyCheck, Provenance.gitCheck]);
 		for (const check of BUILTIN_CHECKS) {
 			for (const code of check.codes) assert.isBelow(rankOf(code), PRODUCER_ORDER.length, code);
 		}

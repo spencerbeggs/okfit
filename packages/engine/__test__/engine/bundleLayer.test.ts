@@ -333,11 +333,12 @@ describe("the engine's bundle layer", () => {
 			const counting = countingGit();
 			return Effect.gen(function* () {
 				const engine = yield* make();
-				const exit = yield* Effect.exit(
-					engine.dispatch(eventOf([pinned(driftOn)], { validate: [ROOT], tier: "full" })),
-				);
-				assert.isTrue(Exit.isFailure(exit));
+				yield* engine.dispatch(eventOf([pinned(driftOn)], { validate: [ROOT], tier: "full" }));
 				assert.isAbove(counting.calls(), 0);
+				// The double dies at its first call. The git tier is a check now, so that is a finding naming it, not the
+				// dispatch's failure.
+				const found = (yield* engine.bundleDiagnostics(ROOT)).get("") ?? [];
+				assert.isTrue(found.some(({ message }) => message.includes('check "generated-at-drift-git" failed')));
 			}).pipe(Effect.provide(enginePlatform(seed, counting)));
 		});
 	});

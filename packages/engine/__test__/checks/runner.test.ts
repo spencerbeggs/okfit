@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { FactKey } from "@okfit/core";
 import { Facts } from "@okfit/core";
+import { RepositoryConfigRefusedError } from "@okfit/profiles";
 import { Context, Effect, Option } from "effect";
 import { makeRunner } from "../../src/checks/runner.js";
 import { makeDocuments } from "../../src/engine/documents.js";
@@ -191,6 +192,27 @@ describe("the check runner", () => {
 				{ _tag: "DocumentOpened", path: A, text: moduleConcept("A", "Typed.") },
 			]);
 			assert.deepStrictEqual(ran(again), []);
+		}).pipe(Effect.provide(enginePlatform(SEED))),
+	);
+
+	it.effect("a refused repository config is no diagnostic: it fails the bundle, as it failed the step", () =>
+		Effect.gen(function* () {
+			const refused = new RepositoryConfigRefusedError({ directory: "/repo", keys: ["core.fsmonitor"] });
+			const refusing = probe({
+				id: "refusing",
+				code: "footnote-undefined",
+				scope: "bundle",
+				reads: {},
+				effect: Effect.fail(refused),
+			});
+			const engine = yield* makePinned({ untracked: false }, { checks: [refusing.check] });
+			yield* committing(engine, [pinned(inputsAt(ROOT, { config: sessionConfig() }))]);
+			const outcome = yield* engine.dispatch(eventOf([], { validate: [ROOT], tier: "full" }));
+			const bundle = outcome.bundles.get(ROOT);
+			assert.strictEqual(bundle?._tag, "Failed");
+			if (bundle?._tag === "Failed") assert.strictEqual(bundle.error._tag, "RepositoryConfigRefusedError");
+			// Control: the check ran, and the failure above is its own.
+			assert.deepStrictEqual(refusing.runs, [""]);
 		}).pipe(Effect.provide(enginePlatform(SEED))),
 	);
 

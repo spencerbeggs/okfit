@@ -1,5 +1,6 @@
 import type { AnyCheck, DiagnosticSeverity, FactKey } from "@okfit/core";
 import { Diagnostic, Facts, LintCode, OkfitConfig } from "@okfit/core";
+import { RepositoryConfigRefusedError } from "@okfit/profiles";
 import type { Context, DateTime } from "effect";
 import { Cause, Effect, Option, Result, Schema } from "effect";
 import type { Documents } from "../engine/documents.js";
@@ -53,9 +54,14 @@ export interface Runner {
 	/**
 	 * Runs each of `runs` and answers the changes that store their results, in order: the diagnostics re-severitied by
 	 * code (an `off` one dropped), the revisions the run read, and `now`. A run that fails stores one diagnostic naming
-	 * the check; the other runs go on. The changes are not committed here.
+	 * the check; the other runs go on. A run that is refused for the git config of the repository it reads
+	 * (`RepositoryConfigRefusedError`) is no diagnostic: it is a trust refusal, and fails the whole call as it failed the
+	 * step before checks existed. The changes are not committed here.
 	 */
-	readonly run: (runs: ReadonlyArray<DueRun>, now: DateTime.Utc) => Effect.Effect<ReadonlyArray<Change>>;
+	readonly run: (
+		runs: ReadonlyArray<DueRun>,
+		now: DateTime.Utc,
+	) => Effect.Effect<ReadonlyArray<Change>, RepositoryConfigRefusedError>;
 	/**
 	 * Every result stored for the root, as diagnostics in {@link PRODUCER_ORDER} by code and then by scope key.
 	 */
@@ -225,7 +231,7 @@ export const makeRunner = (env: RunnerEnv): Runner => {
 			return [resolved === entry.severity ? entry : Diagnostic.make({ ...entry, severity: resolved })];
 		});
 
-	const execute = (owed: DueRun, now: DateTime.Utc): Effect.Effect<Change> =>
+	const execute = (owed: DueRun, now: DateTime.Utc): Effect.Effect<Change, RepositoryConfigRefusedError> =>
 		Effect.gen(function* () {
 			const { check, root, file } = owed;
 			const { values, revisions } = inputsOfRun(check, root, file);
@@ -241,6 +247,11 @@ export const makeRunner = (env: RunnerEnv): Runner => {
 			} else if (Cause.hasInterruptsOnly(exit.cause)) {
 				return yield* Effect.interrupt;
 			} else {
+				// A refusal of the repository's git config guards what runs there: it is never a finding about the check.
+				const refusal = Cause.findErrorOption(exit.cause);
+				if (Option.isSome(refusal) && refusal.value instanceof RepositoryConfigRefusedError) {
+					return yield* Effect.fail(refusal.value);
+				}
 				diagnostics = [
 					Diagnostic.make({
 						file: file ?? "",

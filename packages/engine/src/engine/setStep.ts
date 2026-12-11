@@ -111,6 +111,11 @@ export interface SetSteps {
 		/** Every fact the step's document read computed is appended here. */
 		readonly recomputed: Array<Recomputed>;
 	}) => Effect.Effect<StepOutcome>;
+	/**
+	 * What a failure of a bundle's step (or of a check it ran) comes to: a refused declared checkout is that bundle's
+	 * finding, anything else fails the bundle. `prep` is the bundle's preparation, when it has one.
+	 */
+	readonly failed: (prep: RootPrep | undefined, failure: RevalidateError) => StepOutcome;
 	/** The changes that publish an outcome: one batch, with no yield between them. */
 	readonly publish: (root: string, held: BundleSources, outcome: StepOutcome) => ReadonlyArray<Change>;
 	/** The changes that clear what a folder commit retired: the roots that left every set and the folders that are gone. */
@@ -266,6 +271,22 @@ export const makeSetSteps = (env: SetStepEnv): SetSteps => {
 			return prepared;
 		});
 
+	const failed: SetSteps["failed"] = (prep, failure) => {
+		// A checkout whose own git config names a refused key is that bundle's finding, never its failure: the other
+		// bundles still report. A refusal in the consumer's own repository fails the bundle.
+		if (
+			prep !== undefined &&
+			failure instanceof RepositoryConfigRefusedError &&
+			Option.isSome(prep.owner.entry.checkout)
+		) {
+			return {
+				_tag: "Refused",
+				finding: refusedCheckoutFinding({ bundle: prep.owner.entry.name, refused: failure }),
+			} as const;
+		}
+		return { _tag: "Failed", error: failure } as const;
+	};
+
 	const run: SetSteps["run"] = ({ root, inputs, event, references, prepared, recomputed }) =>
 		Effect.gen(function* () {
 			attempts.add(root);
@@ -285,19 +306,7 @@ export const makeSetSteps = (env: SetStepEnv): SetSteps => {
 				}).pipe(Effect.provideService(FileSystem.FileSystem, env.fileSystem), Effect.provideContext(env.context)),
 			);
 			if (Result.isSuccess(step)) return { _tag: "Stepped", step: step.success } as const;
-			// A checkout whose own git config names a refused key is that bundle's finding, never its failure: the other
-			// bundles still report. A refusal in the consumer's own repository fails the bundle.
-			if (
-				prep !== undefined &&
-				step.failure instanceof RepositoryConfigRefusedError &&
-				Option.isSome(prep.owner.entry.checkout)
-			) {
-				return {
-					_tag: "Refused",
-					finding: refusedCheckoutFinding({ bundle: prep.owner.entry.name, refused: step.failure }),
-				} as const;
-			}
-			return { _tag: "Failed", error: step.failure } as const;
+			return failed(prep, step.failure);
 		});
 
 	const publish: SetSteps["publish"] = (root, held, outcome) => {
@@ -353,6 +362,7 @@ export const makeSetSteps = (env: SetStepEnv): SetSteps => {
 	return {
 		prepare,
 		run,
+		failed,
 		publish,
 		clearing,
 		release: ({ roots, folders }) => {

@@ -1,6 +1,6 @@
 import type { Git } from "@effected/git";
 import type { AppDirs, Xdg } from "@effected/xdg";
-import type { AnyCheck, BundleLoadError, LinkGraph, LoadedBundle, OkfitConfig } from "@okfit/core";
+import type { AnyCheck, BundleLoadError, LinkGraph, LoadedBundle } from "@okfit/core";
 import { Bundle, Graph } from "@okfit/core";
 import type { ConceptSignal, GitHistory } from "@okfit/profiles";
 import type { DateTime, Graph as EffectGraph, PlatformError, Scope } from "effect";
@@ -8,6 +8,7 @@ import { Context, Effect, FileSystem, Option, Path, Result, Semaphore, Tracer } 
 import type { Digest } from "effect/crypto";
 import { BUILTIN_CHECKS, loadTimeCount, placeByProducer } from "../checks/registry.js";
 import { makeRunner } from "../checks/runner.js";
+import { repositoryTrustFor } from "../config/repositoryTrust.js";
 import type { BundleEntry } from "../config/set.js";
 import type { Change, Recomputed, Source } from "../facts/FactGraph.js";
 import { make as makeFactGraph, set } from "../facts/FactGraph.js";
@@ -540,17 +541,28 @@ const build = (
 		const withChecks = (
 			root: string,
 			event: EngineEvent,
-			config: OkfitConfig,
+			inputs: BundleInputs,
+			prepared: ReadonlyMap<string, RootPrep>,
 			step: Extract<StepOutcome, { readonly _tag: "Stepped" }>,
 			recomputed: Array<Recomputed>,
 			checkRuns: Array<CheckRun>,
 		): Effect.Effect<StepOutcome> =>
 			Effect.gen(function* () {
+				const { config } = inputs;
 				const known = documentFacts.files(root);
 				const files = known === undefined ? [] : [...known].filter((file) => file.endsWith(".md"));
 				runner.prune(root, files);
 				const owed = runner.due(root, event.tier, files);
-				const stored = yield* runner.run(owed, event.now);
+				// The checks read git as the step did: under the trust of the repository the bundle sits in.
+				const ran = yield* runner
+					.run(owed, event.now)
+					.pipe(
+						repositoryTrustFor(inputs.checkout === undefined ? undefined : { checkout: inputs.checkout }),
+						Effect.result,
+					);
+				// A refused repository config fails the bundle, or refuses its declared checkout, as it did the step.
+				if (Result.isFailure(ran)) return steps.failed(prepared.get(root), ran.failure);
+				const stored = ran.success;
 				for (const { check, file } of owed) checkRuns.push({ id: check.id, root, file });
 				recomputed.push(...facts.takeLog());
 				if (stored.length > 0) recomputed.push(...facts.commit(stored).recomputed);
@@ -588,15 +600,15 @@ const build = (
 				facts.takeLog();
 				const stepped =
 					step._tag === "Stepped"
-						? yield* withChecks(root, event, inputs.value.config, step, recomputed, checkRuns)
+						? yield* withChecks(root, event, inputs.value, prepared, step, recomputed, checkRuns)
 						: step;
 				const changes = steps.publish(root, held, stepped);
 				if (changes.length > 0) recomputed.push(...facts.commit(changes).recomputed);
 				// A failed step leaves the last result as it was.
-				if (step._tag === "Failed") return { _tag: "Failed", error: step.error } as const;
-				if (step._tag === "Refused") {
+				if (stepped._tag === "Failed") return { _tag: "Failed", error: stepped.error } as const;
+				if (stepped._tag === "Refused") {
 					published.delete(root);
-					return { _tag: "Refused", finding: step.finding } as const;
+					return { _tag: "Refused", finding: stepped.finding } as const;
 				}
 				const fact = byFile.get(root);
 				const read = facts.get(fact);
@@ -606,7 +618,7 @@ const build = (
 				const current = read.success;
 				const changed = diffDiagnostics(published.get(root) ?? new Map(), current);
 				published.set(root, current);
-				return { _tag: "Validated", changed, current, bundle: step.step.run.bundle } as const;
+				return { _tag: "Validated", changed, current, bundle: stepped.step.run.bundle } as const;
 			});
 
 		const dispatchNow = Effect.fnUntraced(function* (event: EngineEvent): Effect.fn.Return<EventOutcome> {

@@ -34,6 +34,10 @@ src/
   Provenance.ts       -- Provenance facade: Provenance.lint(bundle, config, options?), the generated-at-drift lint (S-8); not a Profile member;
                          ranges at generated.at's own value (phase 4 decision 2), range-less only when the concept's document has no frontmatter
                          Two tiers: x-okfit-integrity.generated.body when recorded (pure, no git, catches a dirty body), the git date walk otherwise
+                         Registered as two engine checks, `Provenance.bodyCheck` (@internal; memoized, document scope, reads Facts.Document,
+                         needs only Digest: tier 1) and `Provenance.gitCheck` (@internal; opaque, bundle scope, reads Facts.Bundle, needs
+                         Git | GitHistory | FileSystem | Path: tier 2, ends with [] at the first NotARepositoryError and says nothing for tier 1).
+                         `lint` is the two in sequence (tier 1 for every concept, then tier 2), so a bundle outside git still reports tier 1
 ```
 
 Tests live in `__test__/`, never in `src/`; see `__test__/CLAUDE.md`.
