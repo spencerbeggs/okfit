@@ -21,10 +21,22 @@ export {
 	LoadedBundle,
 	LoadedConcept,
 } from "./Bundle.js";
+export type {
+	AnyCheck,
+	CheckInput,
+	CheckReads,
+	CheckScope,
+	CheckStatus,
+	ReadValues,
+	RefreshAnswer,
+	RefreshPolicy,
+} from "./Check.js";
+export { Check } from "./Check.js";
 export type { EntryFamily } from "./Concept.js";
 export { ATTESTED_COMPUTATION_TYPE, Concept, EntryPaths } from "./Concept.js";
 export { ConceptId } from "./ConceptId.js";
 export { ConfinementError, changedWhileRead, readConfinedBytes, readConfinedString } from "./ConfinedRead.js";
+export { CoreChecks } from "./CoreChecks.js";
 export type { LogEntry, MalformedStaleAfter, RenderIndexOptions, StaleConcept } from "./Derive.js";
 export { Derive, Staleness, TrustTier } from "./Derive.js";
 export {
@@ -35,6 +47,8 @@ export {
 	DiagnosticSeverity,
 	LintCode,
 } from "./Diagnostic.js";
+export type { FactKey } from "./Facts.js";
+export { Facts } from "./Facts.js";
 export { Generated } from "./Generated.js";
 export {
 	GENERATED_AT_TOLERANCE,
