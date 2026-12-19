@@ -1,5 +1,41 @@
 # @okfit/core
 
+## 0.21.0
+
+### Features
+
+- `DiagnosticRange.fromIndex(index, offset, length)` builds a range from a line index you already hold, so many ranges over one text share a single scan. It takes the kit's structural `SourceIndex`, so an index from another installed copy of `@effected/source` type-checks.
+
+- `DiagnosticRange.fromDocument(document, offset, length)` builds a range through a parsed document's own line index, the call for any check that holds a `MarkdownDocument` and builds many ranges over it.
+
+- Both answer exactly what `DiagnosticRange.fromOffset` answers over the same text, and `fromOffset` is unchanged.
+
+### Performance
+
+- Every range core reports for a parsed document (concept diagnostics, frontmatter diagnostics, reserved-file diagnostics and entries, and link-graph edge positions) is now built from the document's one line index instead of rescanning the text for each range. The ranges themselves are unchanged. Parsing a large `log.md` dropped from about 49 ms to about 10 ms of CPU in our measurement. [#684][#684]
+
+### Refactoring
+
+- `Bundle` reads the position of a frontmatter parse failure from `FrontmatterDecodeError.diagnostics`, added in `@effected/markdown` 0.42. The diagnostics and their messages are unchanged. [#684][#684]
+
+### Dependencies
+
+| Dependency | Type | Action | From | To |
+| --- | --- | --- | --- | --- |
+| @effected/config-file | peerDependency | updated | ^0.42.0 | ^0.43.0 |
+| @effected/git | peerDependency | updated | ^0.48.0 | ^0.49.0 |
+| @effected/kit | peerDependency | updated | ^0.24.0 | ^0.25.0 |
+| @effected/markdown | peerDependency | updated | ^0.41.0 | ^0.43.0 |
+| @effected/schemastore | peerDependency | updated | ^0.37.0 | ^0.38.0 |
+
+[#684][#684]
+
+### Thanks
+
+Thanks to [@spencerbeggs](https://github.com/spencerbeggs) for their contributions!
+
+[#684]: https://github.com/spencerbeggs/okfit/pull/684
+
 ## 0.20.0
 
 ### Breaking Changes

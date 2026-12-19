@@ -1,5 +1,49 @@
 # @okfit/engine
 
+## 0.32.0
+
+### Features
+
+- `ownNameFromDirectory(bundleRoot, path)` is exported. It returns the name the project's own bundle takes from its directory when `[bundle] name` is not set, so a front end can name that bundle the way the engine does.
+
+### Bug Fixes
+
+- The project's own bundle, when `[bundle] name` is not set, takes its directory's name without line breaks, control characters, bidi controls or TAG characters, and `okf` when nothing is left.
+- A cleaned name equal to another bundle's fails as a duplicate. The error names the own bundle as taken from its directory and says to set `[bundle] name` to choose another. [#684][#684]
+
+* The git revision that keys cached check results is now read whole from the repository the bundle sits in. Inside a git hook, an exported `GIT_DIR` could make `HEAD` come from another repository.
+* Switching to another branch at the same commit now reruns the checks that read git [#684][#684]
+
+### Performance
+
+- Reference ranges, migration finding ranges and the fallback range given to a diagnostic without one are built from the document's line index instead of rescanning the file text per range. The ranges are identical. [#684][#684]
+
+### Dependencies
+
+| Dependency | Type | Action | From | To |
+| --- | --- | --- | --- | --- |
+| @effected/app | dependency | updated | 0.48.0 | 0.49.0 |
+| @effected/config-file | dependency | updated | 0.42.0 | 0.43.0 |
+| @effected/files | dependency | updated | 0.13.0 | 0.14.0 |
+| @effected/git | dependency | updated | 0.48.0 | 0.49.2 |
+| @effected/github | dependency | updated | 0.40.0 | 0.40.1 |
+| @effected/kit | dependency | updated | 0.24.0 | 0.25.0 |
+| @effected/markdown | dependency | updated | 0.41.0 | 0.43.0 |
+| @effected/schemastore | dependency | updated | 0.37.4 | 0.38.0 |
+| @effected/store | dependency | updated | 0.27.1 | 0.27.2 |
+| @effected/xdg | dependency | updated | 0.35.0 | 0.36.0 |
+| @effected/yaml | dependency | updated | 0.34.1 | 0.34.2 |
+| @okfit/core | dependency | updated | 0.20.0 | 0.21.0 |
+| @okfit/profiles | dependency | updated | 0.17.0 | 0.17.1 |
+
+[#684][#684]
+
+### Thanks
+
+Thanks to [@spencerbeggs](https://github.com/spencerbeggs) for their contributions!
+
+[#684]: https://github.com/spencerbeggs/okfit/pull/684
+
 ## 0.31.0
 
 ### Breaking Changes
