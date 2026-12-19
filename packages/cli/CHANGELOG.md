@@ -1,5 +1,34 @@
 # @okfit/cli
 
+## 0.24.1
+
+### Bug Fixes
+
+- `okfit init` names the bundle in its checkout-boundary refusals the way the other commands do: its directory's name without line breaks, control characters, bidi controls or TAG characters. The name it shows is one that `--bundle` reaches. [#684][#684]
+
+### Dependencies
+
+| Dependency | Type | Action | From | To |
+| --- | --- | --- | --- | --- |
+| @effected/cli-kit | dependency | updated | 0.42.0 | 0.42.2 |
+| @effected/config-file | dependency | updated | 0.42.0 | 0.43.0 |
+| @effected/git | dependency | updated | 0.48.0 | 0.49.2 |
+| @effected/kit | dependency | updated | 0.24.0 | 0.25.0 |
+| @effected/markdown | dependency | updated | 0.41.0 | 0.43.0 |
+| @effected/schemastore | dependency | updated | 0.37.4 | 0.38.0 |
+| @effected/yaml | dependency | updated | 0.34.1 | 0.34.2 |
+| @okfit/core | dependency | updated | 0.20.0 | 0.21.0 |
+| @okfit/engine | dependency | updated | 0.31.0 | 0.32.0 |
+| @okfit/profiles | dependency | updated | 0.17.0 | 0.17.1 |
+
+[#684][#684]
+
+### Thanks
+
+Thanks to [@spencerbeggs](https://github.com/spencerbeggs) for their contributions!
+
+[#684]: https://github.com/spencerbeggs/okfit/pull/684
+
 ## 0.24.0
 
 ### Features

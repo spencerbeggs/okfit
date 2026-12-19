@@ -1,5 +1,49 @@
 # @okfit/lsp
 
+## 0.14.0
+
+### Breaking Changes
+
+#### `sourceTextOf` is removed
+
+- `sourceTextOf(bundle, file)` is no longer exported. Nothing in the package called it any more, and it returned the text only so callers could rescan it for line starts.
+
+- **Migration:** read a concept's text from its loaded document, `bundle.concepts.get(id)?.document.source`, or call the new `sourceIndexOf(bundle, file)` when what you want is the concept's line index.
+
+### Features
+
+- `sourceIndexOf(bundle, file)` returns the line index of the concept at a bundle-relative path: the loaded document's own, built once by its parse. It answers `undefined` when the path is not a concept id or not in the bundle.
+- `toLspRange`, `toLspLocation` and `toLspDiagnostic` accept a `SourceIndex` as well as the file's text. Pass a line index wherever you convert more than one range over one file; a string is rescanned on every call, as before.
+
+### Performance
+
+- Diagnostics, document links, definitions, references, inlay hints and hover convert their ranges through the loaded document's line index, and a batch of code-action edits shares one index over the buffer instead of rescanning it per edit. The positions sent to the editor are identical. [#684][#684]
+
+### Dependencies
+
+| Dependency | Type | Action | From | To |
+| --- | --- | --- | --- | --- |
+| @effected/config-file | dependency | updated | 0.42.0 | 0.43.0 |
+| @effected/files | dependency | updated | 0.13.0 | 0.14.0 |
+| @effected/git | dependency | updated | 0.48.0 | 0.49.2 |
+| @effected/kit | dependency | updated | 0.24.0 | 0.25.0 |
+| @effected/lsp | dependency | updated | 0.15.0 | 0.16.0 |
+| @effected/markdown | dependency | updated | 0.41.0 | 0.43.0 |
+| @effected/schemastore | dependency | updated | 0.37.4 | 0.38.0 |
+| @effected/xdg | dependency | updated | 0.35.0 | 0.36.0 |
+| @effected/yaml | dependency | updated | 0.34.1 | 0.34.2 |
+| @okfit/core | dependency | updated | 0.20.0 | 0.21.0 |
+| @okfit/engine | dependency | updated | 0.31.0 | 0.32.0 |
+| @okfit/profiles | dependency | updated | 0.17.0 | 0.17.1 |
+
+[#684][#684]
+
+### Thanks
+
+Thanks to [@spencerbeggs](https://github.com/spencerbeggs) for their contributions!
+
+[#684]: https://github.com/spencerbeggs/okfit/pull/684
+
 ## 0.13.0
 
 ### Features
